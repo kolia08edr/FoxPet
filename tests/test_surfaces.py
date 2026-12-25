@@ -1,5 +1,5 @@
 from fox.core.surfaces import (
-    FLOOR_ID, Monitor, Platform, Rect, WindowInfo, build_platforms, has_fullscreen,
+    FLOOR_ID, Monitor, Platform, Rect, WindowInfo, build_platforms, fullscreen_monitors,
 )
 
 MAIN = Monitor(Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1032))
@@ -49,22 +49,23 @@ def test_window_across_two_monitors_has_one_edge():
     assert edges == [Platform(5, -300, 400, 300)]
 
 
-def test_fullscreen_on_any_monitor():
+def test_fullscreen_is_found_on_its_own_monitor():
     video = window(1, -1920, 0, 0, 1080, has_caption=False)
-    assert has_fullscreen((MAIN, LEFT), [window(2, 100, 100, 900, 900), video])
+    # Окно на другом мониторе выше в стопке: в него щёлкнули, а видео всё ещё идёт.
+    assert fullscreen_monitors((MAIN, LEFT), [window(2, 100, 100, 900, 900), video]) == [LEFT]
 
 
 def test_maximized_window_is_not_fullscreen():
     # При автоскрытии панели задач развёрнутое окно тоже закрывает весь монитор.
-    assert not has_fullscreen((MAIN,), [window(1, -8, -8, 1928, 1088, maximized=True)])
+    assert not fullscreen_monitors((MAIN,), [window(1, -8, -8, 1928, 1088, maximized=True)])
 
 
 def test_fullscreen_behind_another_window_does_not_count():
     game = window(1, 0, 0, 1920, 1080, has_caption=False)
     browser = window(2, 0, 0, 1920, 1032, maximized=True)
-    assert not has_fullscreen((MAIN,), [browser, game])
+    assert not fullscreen_monitors((MAIN,), [browser, game])
 
 
 def test_small_window_over_video_does_not_unhide():
     video = window(1, 0, 0, 1920, 1080, has_caption=False)
-    assert has_fullscreen((MAIN,), [window(2, 100, 100, 500, 400), video])
+    assert fullscreen_monitors((MAIN,), [window(2, 100, 100, 500, 400), video])

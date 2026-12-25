@@ -9,7 +9,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 from fox.core.character import CursorPlay
 from fox.core.items import Look
 from fox.core.pet import Motion, State
-from fox.core.surfaces import build_platforms, has_fullscreen
+from fox.core.screens import Action, ScreenWatch, View
+from fox.core.surfaces import build_platforms
 from fox.system import desktop
 from fox.ui.sprites import load_animations
 
@@ -25,6 +26,7 @@ class PetWindow(QWidget):
     clicked = Signal()
     moved = Signal()
     hidden = Signal()
+    shown = Signal()
 
     def __init__(self, pet, look=Look(), play=None):
         """play — CursorPlay, если лисёнок умеет ловить курсор."""
@@ -43,15 +45,18 @@ class PetWindow(QWidget):
         self.pet = pet
         self._play = play
         self.hidden_by_user = False
-        self.hidden_by_fullscreen = False
+        self.hidden_by_fullscreen = False  # на его мониторе полный экран
+        self._screens = ScreenWatch()
+        self._view = View()
         self._look = look
         self._pixmaps = {}
-        self._shown = None  # что нарисовано: состояние, кадр, сторона
+        self._drawn = None  # что нарисовано: состояние, кадр, сторона
         self._position = None
         self._state = None
         self._state_time = 0.0
         self._last_tick = time.monotonic()
         self._press = None  # курсор и питомец в момент нажатия
+        self._busy_at_grab = set()
 
         self._timer = QTimer(self, singleShot=True)
         self._timer.timeout.connect(self._tick)
@@ -68,29 +73,66 @@ class PetWindow(QWidget):
         self.hidden_by_user = hidden
         self.scan()
         self._refresh_visibility()
+        if hidden:
+            self.hidden.emit()  # он мог быть уже спрятан из-за полного экрана
 
     # --- окружение --------------------------------------------------------
 
     def scan(self):
-        """Смотрит, какие окна открыты, и прячет питомца при полном экране."""
-        monitors, windows = desktop.monitors(), desktop.windows()
-        self._set_fullscreen(has_fullscreen(monitors, windows))
+        """Смотрит, какие окна открыты, и уводит питомца с монитора, занятого полным экраном."""
+        self._observe()
         hidden = self.hidden_by_fullscreen or self.hidden_by_user
-        interval = HIDDEN_SCAN_MS if hidden else SCAN_MS
+        rarely = self.hidden_by_user or self._view.action is Action.HIDE
+        interval = HIDDEN_SCAN_MS if rarely else SCAN_MS
         if self._scan_timer.interval() != interval:
             self._scan_timer.setInterval(interval)
-        if hidden or not monitors:
+        if hidden or not self._view.monitors:
             return
-        height = desktop.window_rect(int(self.winId())).height
-        self.pet.set_platforms(build_platforms(monitors, windows, height, MIN_EDGE))
+        self.pet.set_platforms(self._platforms())
         if self.isVisible():
             self._watch_cursor()
             self._tick()
 
     def fullscreen_now(self):
-        """Проверяет сразу, не дожидаясь очередного scan()."""
-        self._set_fullscreen(has_fullscreen(desktop.monitors(), desktop.windows()))
-        return self.hidden_by_fullscreen
+        """Занят ли хоть один монитор. Проверяет сразу, не дожидаясь очередного scan()."""
+        self._observe()
+        return bool(self._view.busy)
+
+    def can_tell(self):
+        """Можно ли показать важное сообщение: у лисёнка есть место, где не идёт полный экран."""
+        if not self.fullscreen_now():
+            return True
+        return bool(self._view.allowed) and not self.hidden_by_user
+
+    def _observe(self, dropped=False):
+        """dropped — питомца только что отпустили: с занятого монитора он уходит сразу."""
+        self._view = view = self._screens.update(
+            desktop.monitors(), desktop.windows(), self.pet.x, self.pet.y, time.monotonic(),
+        )
+        if view.busy:
+            self.pet.calm()
+        started = view.home in view.busy and view.home.key not in self._busy_at_grab
+        if self.pet.motion is Motion.DRAG and not started:
+            return  # его держат в руке, а игра под ним началась раньше
+        stays = view.action is Action.STAY
+        leaves = view.action is Action.MOVE or (dropped and view.action is Action.WAIT)
+        if leaves and not self.hidden_by_user:
+            self._move_to_free_monitor()
+            stays = True
+        self._set_fullscreen(not stays)
+
+    def _platforms(self):
+        view = self._view
+        return build_platforms(
+            view.places(PET_SIZE), view.windows, view.headroom(PET_SIZE), MIN_EDGE
+        )
+
+    def _move_to_free_monitor(self):
+        self._cancel_drag()
+        entry = self._view.entry(self.pet.x, PET_SIZE)
+        self.pet.run_in(self._platforms(), entry.x, entry.y, entry.facing)
+        if self.isVisible():
+            self._place()
 
     def _set_fullscreen(self, fullscreen):
         if fullscreen != self.hidden_by_fullscreen:
@@ -103,9 +145,12 @@ class PetWindow(QWidget):
             return
         if visible:
             self._last_tick = time.monotonic()
+            self._position = None
+            self._place()  # до показа, чтобы не мелькнуть на старом месте поверх игры
             self.show()
             self._position = None
             self._tick()
+            self.shown.emit()
         else:
             self._cancel_drag()
             self._timer.stop()
@@ -144,8 +189,8 @@ class PetWindow(QWidget):
         animation = self._animations()[self.pet.state.value]
         elapsed_ms = int(self._state_time * 1000)
         shown = (self.pet.state, elapsed_ms // animation.frame_ms, self.pet.facing)
-        if shown != self._shown:
-            self._shown = shown
+        if shown != self._drawn:
+            self._drawn = shown
             self.update()
         self._place()
         # Стоя на месте, просыпаемся только к следующему кадру.
@@ -162,9 +207,9 @@ class PetWindow(QWidget):
             self.moved.emit()
 
     def paintEvent(self, event):
-        if self._shown is None:
+        if self._drawn is None:
             return
-        state, index, facing = self._shown
+        state, index, facing = self._drawn
         painter = QPainter(self)
         painter.drawPixmap(0, 0, self._animations()[state.value].frame(index, facing))
 
@@ -174,7 +219,7 @@ class PetWindow(QWidget):
         return desktop.window_rect(int(self.winId())).width * CursorPlay.GAP
 
     def _watch_cursor(self):
-        if self._play is None or self._press is not None:
+        if self._play is None or self._press is not None or self._view.busy:
             return
         cursor, seconds = desktop.cursor_position(), time.monotonic()
         size = desktop.window_rect(int(self.winId())).height
@@ -197,6 +242,7 @@ class PetWindow(QWidget):
         if self.pet.motion is not Motion.DRAG:
             if abs(dx) + abs(dy) < QApplication.startDragDistance():
                 return
+            self._busy_at_grab = {m.key for m in self._view.busy}
             self.pet.grab()
         self.pet.drag_to(pet_x + dx, pet_y + dy)
         self._place()
@@ -206,12 +252,25 @@ class PetWindow(QWidget):
             return
         self._press = None
         if self.pet.motion is Motion.DRAG:
+            self._busy_at_grab = set()
             self.pet.release()
+            self._drop()
         else:
             self.pet.cheer()
             self.clicked.emit()
-        self._last_tick = time.monotonic()
-        self._tick()
+        if self.isVisible():
+            self._last_tick = time.monotonic()
+            self._tick()
+
+    def _drop(self):
+        """Отпустили: на занятом мониторе не остаётся, у края занятого не выглядывает на него."""
+        self._observe(dropped=True)
+        if self.hidden_by_fullscreen or not self._view.monitors:
+            return
+        for place in self._view.places(PET_SIZE):
+            if place.bounds == self._view.home.bounds and self.pet.motion is Motion.FALL:
+                self.pet.x = min(max(self.pet.x, place.work.left), place.work.right)
+        self.pet.set_platforms(self._platforms())
 
     def _cancel_drag(self):
         self._press = None

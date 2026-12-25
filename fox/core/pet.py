@@ -44,6 +44,7 @@ class PetConfig:
     stretch_time: float = 2.8
     catch_time: float = 3.0
     chase_speed: float = 200.0
+    run_in_time: float = 1.5  # вбегает на другой монитор с chase_speed
 
 
 @dataclass
@@ -74,6 +75,7 @@ class Pet:
         self._fall_speed = 0.0
         self._jump = None
         self._time_left = 0.0
+        self._speed = self.config.walk_speed
         self._aim = None  # за чем бежит: x и расстояние, ближе которого не подходит
 
     @property
@@ -93,7 +95,10 @@ class Pet:
         if self.motion is not Motion.GROUND or self.platform in self.platforms:
             return
         old = self.platform
-        same = [p for p in self.platforms if p.id == old.id]
+        # Полы мониторов друг над другом: остаёмся на своём.
+        same = sorted(
+            (p for p in self.platforms if p.id == old.id), key=lambda p: abs(p.y - self.y)
+        )
         if old.id != FLOOR_ID:
             # Если сдвинулось само окно, левый край тянет питомца за собой.
             for platform in same:
@@ -138,6 +143,22 @@ class Pet:
         self._enter(State.CATCH)
         self.aim(x, gap)
         return True
+
+    def calm(self):
+        """Перестаёт ловить курсор."""
+        if self.state is State.CATCH:
+            self._enter(State.STAND)
+
+    def run_in(self, platforms, x, y, facing):
+        """Появляется на полу у края монитора и вбегает внутрь."""
+        self.platforms = list(platforms)
+        self.x, self.y = float(x), float(y)
+        floors = [p for p in self.platforms if p.id == FLOOR_ID]
+        self._land(min(floors, key=self._floor_distance))
+        self.facing = facing
+        self._enter(State.WALK)
+        self._time_left = self.config.run_in_time
+        self._speed = self.config.chase_speed
 
     def aim(self, x, gap):
         self._aim = x, gap
@@ -241,6 +262,7 @@ class Pet:
     def _enter(self, state):
         config = self.config
         self.state = state
+        self._speed = config.walk_speed
         if state is State.STAND:
             self._time_left = self.rng.uniform(*config.stand_time)
         elif state is State.WALK:
@@ -291,7 +313,7 @@ class Pet:
         config = self.config
         targets = []
         for platform in self.platforms:
-            if platform == self.platform or platform.id == FLOOR_ID:
+            if platform == self.platform:
                 continue
             rise = self.y - platform.y
             distance = max(platform.left - self.x, 0, self.x - platform.right)
@@ -321,13 +343,13 @@ class Pet:
         """Шаг по поверхности. False — если питомец с неё спрыгнул."""
         platform = self.platform
         margin = self._margin(platform)
-        self.x += self.facing * self.config.walk_speed * dt
+        self.x += self.facing * self._speed * dt
         left, right = platform.left + margin, platform.right - margin
         if (self.facing > 0 and self.x < right) or (self.facing < 0 and self.x > left):
             return True
         edge = platform.right if self.facing > 0 else platform.left
         beyond = edge + self.facing * (margin + 1)
-        if platform.id != FLOOR_ID and self.rng.random() < 0.5:
+        if self.rng.random() < 0.5:  # с пола — только на соседний монитор, который ниже
             below = [p for p in self.platforms if p.holds(beyond) and p.y > self.y]
             if below:
                 self.x = float(beyond)

@@ -37,13 +37,19 @@ class Rect:
 class Monitor:
     bounds: Rect
     work: Rect  # без панели задач
+    id: str = ""  # имя в Windows: не меняется, когда игра меняет разрешение
+    scale: float = 1.0
+
+    @property
+    def key(self):
+        return self.id or self.bounds
 
 
 @dataclass(frozen=True)
 class WindowInfo:
     id: int
     rect: Rect
-    has_caption: bool = True  # обычное окно с заголовком, а не полноэкранное
+    has_caption: bool = True  # обычное окно с заголовком или рамкой, а не полноэкранное
     maximized: bool = False
 
 
@@ -118,15 +124,17 @@ def build_platforms(monitors, windows, headroom, min_width):
     return platforms
 
 
-def has_fullscreen(monitors, windows):
-    """Видна ли на каком-нибудь мониторе полноэкранная игра или видео."""
-    for monitor in monitors:
-        bounds = monitor.bounds
-        for window in windows:
-            covers = window.rect.contains(bounds)
-            if covers and not (window.has_caption and window.maximized):
-                return True
-            # Окно выше закрывает большую часть монитора: полный экран под ним не виден.
-            if window.rect.overlap_area(bounds) * 2 > bounds.width * bounds.height:
-                break
+def fullscreen_monitors(monitors, windows):
+    """Мониторы, на которых видна полноэкранная игра или видео."""
+    return [monitor for monitor in monitors if _is_fullscreen(monitor.bounds, windows)]
+
+
+def _is_fullscreen(bounds, windows):
+    for window in windows:
+        covers = window.rect.contains(bounds)
+        if covers and not (window.has_caption and window.maximized):
+            return True
+        # Окно выше закрывает большую часть монитора: полный экран под ним не виден.
+        if window.rect.overlap_area(bounds) * 2 > bounds.width * bounds.height:
+            return False
     return False

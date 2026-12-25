@@ -15,7 +15,7 @@ class ReminderService(QObject):
 
     def __init__(self, activity, quests, database, can_show, now=datetime.now, focus=None,
                  parent=None):
-        """can_show() — False, пока открыта полноэкранная игра или видео."""
+        """can_show() — False, пока из-за полного экрана лисёнку негде показаться."""
         super().__init__(parent)
         self._activity = activity
         self._quests = quests

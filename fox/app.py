@@ -64,7 +64,7 @@ class FoxApp:
         # До окна питомца: подаренная шапка должна быть видна сразу.
         self.rewards = RewardService(
             self.service, self.quests, self.game, self.focus, self.database, balance,
-            can_show=lambda: not self.pet_window.fullscreen_now(),
+            can_show=lambda: self.pet_window.can_tell(),
         )
         self.pet = Pet(*start_position())
         self.pet_window = PetWindow(self.pet, self.game.look, CursorPlay(balance.character))
@@ -72,7 +72,7 @@ class FoxApp:
         self.bubble = Bubble(self.pet_window)
         self.reminders = ReminderService(
             self.service, self.quests, self.database,
-            can_show=lambda: not self.pet_window.fullscreen_now(),
+            can_show=self.pet_window.can_tell,
             focus=self.focus,
         )
         self.character = CharacterService(
@@ -135,8 +135,10 @@ class FoxApp:
     def _celebrate(self, text, sound):
         self.pet.cheer()
         self.character.quiet()
+        if self.pet_window.hidden_by_user:
+            return
+        self.bubble.say(text)  # спрятан из-за полного экрана — скажет, когда появится
         if self.pet_window.isVisible():
-            self.bubble.say(text)
             self._play(sound)
 
     def _celebrate_victory(self, victory):
@@ -151,10 +153,10 @@ class FoxApp:
     def _remind(self, text, sound="reminder"):
         """Напоминание приходит, даже если питомца скрыли через трей."""
         self.character.quiet()
-        if self.pet_window.isVisible():
-            self.bubble.say(text)
-        else:
+        if self.pet_window.hidden_by_user:
             self.tray.showMessage("Лисёнок", text, self.tray.icon())
+        else:
+            self.bubble.say(text)
         self._play(sound)
 
     def _remark(self, topic, text):
@@ -165,7 +167,8 @@ class FoxApp:
             self.pet.yawn()
 
     def _play(self, name):
-        if self.reminders.preferences.sounds:
+        """Пока на каком-нибудь мониторе идёт игра или видео, молчит."""
+        if self.reminders.preferences.sounds and not self.pet_window.fullscreen_now():
             sound.play(name)
 
     def start(self):

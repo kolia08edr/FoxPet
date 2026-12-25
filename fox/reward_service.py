@@ -15,7 +15,7 @@ class RewardService(QObject):
 
     def __init__(self, activity, quests, game, focus, database, balance, can_show,
                  today=date.today, parent=None):
-        """can_show() — False, пока открыта полноэкранная игра или видео."""
+        """can_show() — False, пока из-за полного экрана лисёнку негде показаться."""
         super().__init__(parent)
         self._activity = activity
         self._quests = quests

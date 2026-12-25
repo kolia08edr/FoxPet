@@ -30,14 +30,25 @@ MIN_WIDTH, MIN_HEIGHT = 160, 80
 _dwm_get = ctypes.windll.dwmapi.DwmGetWindowAttribute
 _dwm_get.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 _dwm_get.restype = ctypes.c_long
+_dpi_get = ctypes.windll.shcore.GetDpiForMonitor
+_dpi_get.argtypes = [wintypes.HMONITOR, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
+_dpi_get.restype = ctypes.c_long
 
 
 def monitors():
     result = []
     for handle, _, _ in win32api.EnumDisplayMonitors():
         info = win32api.GetMonitorInfo(handle)
-        result.append(Monitor(Rect(*info["Monitor"]), Rect(*info["Work"])))
+        result.append(
+            Monitor(Rect(*info["Monitor"]), Rect(*info["Work"]), info["Device"], _scale(handle))
+        )
     return result
+
+
+def _scale(monitor):
+    x, y = wintypes.UINT(), wintypes.UINT()
+    failed = _dpi_get(int(monitor), 0, ctypes.byref(x), ctypes.byref(y))
+    return 1.0 if failed else x.value / 96
 
 
 def windows():
@@ -81,7 +92,11 @@ def _describe(hwnd):
     return WindowInfo(
         id=hwnd,
         rect=rect,
-        has_caption=style & win32con.WS_CAPTION == win32con.WS_CAPTION,
+        # Программы со своим заголовком (Discord, VS Code) оставляют только рамку.
+        has_caption=(
+            style & win32con.WS_CAPTION == win32con.WS_CAPTION
+            or bool(style & win32con.WS_THICKFRAME)
+        ),
         maximized=bool(style & win32con.WS_MAXIMIZE),
     )
 

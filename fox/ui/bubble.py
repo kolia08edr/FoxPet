@@ -27,46 +27,66 @@ class Bubble(QLabel):
         self.setStyleSheet("color: #3a2130; font-size: 10pt;")
         self._pet_window = pet_window
         self._queue = deque()
+        self._current = None  # важное сообщение на экране
         self._chatting = False  # на экране реплика, которую можно прервать
         self._timer = QTimer(self, singleShot=True)
         self._timer.timeout.connect(self._next)
         pet_window.moved.connect(self._follow)
-        pet_window.hidden.connect(self.clear_all)
+        pet_window.hidden.connect(self._pet_hidden)
+        pet_window.shown.connect(self._pet_shown)
 
     def say(self, text):
-        """Важное сообщение: ждёт других важных, а болтовню прерывает."""
+        """Важное сообщение: ждёт других важных и самого лисёнка, а болтовню прерывает."""
         self._queue.append(text)
-        if self._chatting or not self.isVisible():
+        if self._pet_window.isVisible() and (self._chatting or not self.isVisible()):
             self._next()
 
     def chat(self, text):
-        """Реплика просто так. Если облачко занято, пропадает."""
-        if not self.isVisible():
+        """Реплика просто так. Если облачко занято или лисёнка не видно, пропадает."""
+        if self._pet_window.isVisible() and not self.isVisible():
             self.say(text)
             self._chatting = True
+            self._current = None
+
+    def _pet_hidden(self):
+        """Из-за полного экрана важное ждёт, пока лисёнок покажется. Скрыли через трей — забываем."""
+        waiting = [self._current] if self._current is not None else []
+        waiting += self._queue
+        self.clear_all()
+        if not self._pet_window.hidden_by_user:
+            self._queue.extend(waiting)
+
+    def _pet_shown(self):
+        if not self.isVisible():
+            self._next()
 
     def clear_all(self):
         self._queue.clear()
+        self._current = None
         self._chatting = False
         self._timer.stop()
         self.hide()
 
     def _next(self):
         self._chatting = False
+        self._current = None
         if not self._queue:
             self.hide()
             return
-        text = self._queue.popleft()
+        text = self._current = self._queue.popleft()
         self.setText(text)
         self.adjustSize()
+        self._place()  # до показа, чтобы не мелькнуть на другом мониторе поверх игры
         self.show()
-        self._follow()
+        self._place()
         self._timer.start(SHOW_MS + MS_PER_LETTER * len(text))
 
     def _follow(self):
+        if self.isVisible():
+            self._place()
+
+    def _place(self):
         """Над лисёнком, но не за краем монитора."""
-        if not self.isVisible():
-            return
         pet = desktop.window_rect(int(self._pet_window.winId()))
         own = desktop.window_rect(int(self.winId()))
         center = (pet.left + pet.right) // 2
