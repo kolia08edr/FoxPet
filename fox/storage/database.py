@@ -9,7 +9,9 @@ from pathlib import Path
 
 from fox.core.skills import Skill
 from fox.core.bosses import Boss, Victory, rare_reward, strike
-from fox.core.categories import DEFAULT_RULES, Category, IdleLimits, IdleMode, Rule
+from fox.core.categories import (
+    DEFAULT_RULES, Category, IdleLimits, IdleMode, Rule, missing_rules,
+)
 from fox.core.quests import Repeat, Streak, period_key
 from fox.core.reminders import Preferences
 
@@ -77,7 +79,9 @@ MIGRATIONS = [
     """
     CREATE TABLE achievements (id TEXT PRIMARY KEY, day TEXT NOT NULL);
     """,
+    "",  # правила для Word и Claude, см. Database._migrate
 ]
+NEW_RULES = 6  # с этой версией базы они добавляются, и только один раз
 
 
 class Database:
@@ -105,9 +109,20 @@ class Database:
     def _migrate(self):
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         for number, script in enumerate(MIGRATIONS[version:], version + 1):
-            self._db.executescript(f"BEGIN; {script} PRAGMA user_version = {number}; COMMIT;")
+            self._db.executescript(f"BEGIN; {script}")
+            if number == NEW_RULES and version:
+                self._append_rules(missing_rules(self.rules()))
+            self._db.execute(f"PRAGMA user_version = {number}")
+            self._db.execute("COMMIT")
         if version == 0:
             self.save_rules(DEFAULT_RULES)
+
+    def _append_rules(self, rules):
+        for r in rules:
+            self._db.execute(
+                "INSERT INTO rules SELECT COALESCE(MAX(position) + 1, 0), ?, ?, ?, ? FROM rules",
+                (r.programs, r.words, r.category.value, r.idle_mode.value),
+            )
 
     # --- активность -------------------------------------------------------
 

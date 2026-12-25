@@ -39,6 +39,10 @@ PALETTE = {
     "i": "#ffb3bd",  # блик на сердечке
     "u": "#d9c7ad",  # пыль
     "m": "#d8433f",  # знак ворчания
+    "n": "#8a5a3c",  # земля
+    "N": "#a9744f",  # земля светлее
+    "v": "#9b7bf2",  # крылья бабочки
+    "V": "#d3c4ff",
 }
 
 HEAD = [
@@ -215,6 +219,10 @@ HEART = [".h.h.", "hihhh", "hhhhh", ".hhh.", "..h.."]
 HEART_SMALL = ["h.h", "hhh", ".h."]
 STAR = [".y.", "ywy", ".y."]
 GRUMBLE = ["m.m", ".m.", "m.m"]
+NOTE = ["..kk", "..k.", "kkk.", "kkk."]
+NOTES = [".kkkk", ".k..k", "kk.kk", "kk.kk"]
+PUFF = [".uw", "uwwu", ".uw"]
+BUTTERFLY = (["vv.vv", "vVkVv", ".vkv."], [".v.v.", ".VkV.", "..k.."])  # крылья раскрыты, сложены
 
 
 HEAD = [row.replace("b", "e") for row in HEAD]
@@ -478,12 +486,97 @@ def grumbling(lift, eyes, mouth="shut"):
     return frame
 
 
+def chasing(step, reach=0, mouth="open"):
+    """Хвост перед самым носом: туловище развёрнуто, а голова смотрит назад, на хвост."""
+    frame = Frame()
+    tail = mirrored(TAIL_UP if step else TAIL_SWAY)
+    if Style.stage == 3:
+        frame.put(mirrored(TAIL_SWAY if step else TAIL_UP), 19, 11)
+    for x, near in ((9, 1 - 2 * step), (18, 2 * step - 1)):
+        frame.put(LEG_FAR, x - near, 28)
+        frame.put(LEG, x + near, 28)
+    frame.put(mirrored(BODY), 9, 21 - step)
+    frame.put(tail, 22, 14 + step)
+    frame.put(HEAD, 6 + reach, 11 + step)
+    face(frame, 6 + reach, 11 + step, "open", mouth)
+    for x, y in ((1, 29), (4, 27)) if step else ((29, 29), (27, 27)):
+        frame.put(["uu", "uu"], x, y)
+    return frame
+
+
+def digging(step, pile, eyes="down", mouth="shut"):
+    """Зад кверху, передние лапы по очереди гребут землю под себя."""
+    frame = Frame()
+    if Style.stage == 3:
+        frame.put(TAIL_UP if step else TAIL_SWAY, 5, 8)
+    frame.put(TAIL_SWAY if step else TAIL_UP, 0, 12)
+    frame.put(LEG_FAR, 10, 28)
+    frame.put(LEG, 8, 28)
+    for column in range(len(BODY[0])):  # как в stretching: спина наклонена вперёд
+        frame.put([row[column] for row in BODY], 8 + column, 20 + column * 3 // len(BODY[0]))
+    frame.put(LEG_FAR, 20 + 2 * step, 28 - step)
+    frame.put(LEG, 21 - 2 * step, 27 + step)
+    frame.put(HEAD, 15, 13 + step)
+    face(frame, 15, 13 + step, eyes, mouth)
+    for y, (left, right) in zip((31, 30, 29), ((23, 32), (25, 31), (27, 30))[:pile]):
+        for x in range(left, right):
+            frame.dot(x, y, "N" if (x + y) % 3 == 0 else "n")
+    return frame
+
+
+def sneezing(shift, drop, eyes, mouth="shut"):
+    """Стоит, а голова запрокидывается (shift < 0) и резко кивает вперёд."""
+    frame = Frame()
+    if Style.stage == 3:
+        frame.put(TAIL_UP if shift > 0 else TAIL_SWAY, 5, 11)
+    frame.put(TAIL_SWAY if shift > 0 else TAIL_UP, 0, 15)
+    for x in (9, 18):
+        frame.put(LEG_FAR, x, 28)
+        frame.put(LEG, x, 28)
+    frame.put(BODY, 8, 21 + (shift > 0))
+    frame.put(HEAD, 15 + shift, 9 + drop)
+    face(frame, 15 + shift, 9 + drop, eyes, mouth)
+    return frame
+
+
+def nodding(drop, eyes="happy", tail=TAIL_UP):
+    """Качает головой в такт, лапы и туловище стоят."""
+    frame = Frame()
+    if Style.stage == 3:
+        frame.put(TAIL_SWAY if tail is TAIL_UP else TAIL_UP, 5, 11)
+    frame.put(tail, 0, 15)
+    for x in (9, 18):
+        frame.put(LEG_FAR, x, 28)
+        frame.put(LEG, x, 28)
+    frame.put(BODY, 8, 21)
+    frame.put(HEAD, 15, 9 + drop)
+    face(frame, 15, 9 + drop, eyes, "smile")
+    return frame
+
+
+def running(step):
+    return (
+        standing((-2, 2, -2, 2)), standing(bob=-1), standing((2, -2, 2, -2), tail=TAIL_SWAY),
+        standing(bob=-1, tail=TAIL_SWAY),
+    )[step % 4]
+
+
 def effect(*marks):
     """Кадр поверх лисёнка и его вещей: сердечки, звёздочки. marks — (рисунок, x, y)."""
     frame = Frame()
     for rows, x, y in marks:
         frame.put(rows, x, y)
     return frame
+
+
+CLOD = ["nN", "nn"]
+DROP = ["t"]
+BUTTERFLY_PATH = [  # левый верхний угол бабочки на каждом кадре
+    (27, 4), (26, 1), (24, 3), (25, 0), (26, 2),
+    (27, 3), (26, 1), (27, 0), (26, 3), (27, 4), (26, 2), (27, 1), (27, 0), (27, 2),
+    (26, 4), (27, 2), (26, 1), (27, 3), (26, 4), (27, 2), (27, 0), (27, 1),
+    (23, 5), (18, 11), (14, 16), (14, 16), (14, 16), (14, 16), (19, 8), (25, 1),
+]
 
 
 def build_effects():
@@ -510,6 +603,24 @@ def build_effects():
         "grumble": [
             effect(), effect((GRUMBLE, 28, 11)), effect((GRUMBLE, 28, 10)),
             effect((GRUMBLE, 28, 11)), effect((GRUMBLE, 28, 10)), effect(), effect(), effect(),
+        ],
+        "dig": [effect()] * 3 + [
+            effect(*((CLOD, x, y) for x, y in clods))
+            for _ in range(4)
+            for clods in (((12, 17), (2, 8)), ((9, 11), (4, 27)), ((6, 7), (2, 29)), ((4, 6), (13, 16)))
+        ] + [effect()] * 5,
+        "sneeze": [effect()] * 7 + [
+            effect((PUFF, 24, 26), (DROP, 28, 27)),
+            effect((PUFF, 27, 27), (DROP, 24, 30), (DROP, 31, 26)),
+            effect((DROP, 26, 31), (DROP, 30, 30)),
+        ] + [effect()] * 6,
+        "butterfly": [
+            effect((BUTTERFLY[index % 2], x, y)) for index, (x, y) in enumerate(BUTTERFLY_PATH)
+        ],
+        "music": [
+            effect((NOTE, 1, 9)), effect((NOTE, 2, 7)), effect((NOTE, 1, 5)),
+            effect((NOTE, 2, 3), (NOTES, 26, 4)), effect((NOTE, 1, 1), (NOTES, 27, 3)),
+            effect((NOTES, 26, 2)), effect((NOTES, 27, 1)), effect((NOTES, 26, 0)),
         ],
     }
 
@@ -559,9 +670,47 @@ def build_states():
         grumbling(3, "grumpy"), grumbling(3, "grumpy", "half"), grumbling(3, "closed"),
         grumbling(1, "closed"), grumbling(0, "closed"),
     ], 260),
+    # Длительность занятий от скуки — в PetConfig, она равна числу кадров на их время.
+    "tail": ([
+        standing(), standing(tail=TAIL_SWAY), chasing(0, mouth="shut"), chasing(1, mouth="shut"),
+        *(chasing(step % 2, reach=step % 2) for step in range(16)),
+        chasing(0, 1, "smile"), chasing(1, 1, "smile"),
+        standing(eyes="closed"), standing(eyes="happy", mouth="smile"),
+        standing(eyes="happy", mouth="smile", tail=TAIL_SWAY), standing(eyes="happy", mouth="smile"),
+    ], 110),
+    "dig": ([
+        standing(), digging(0, 0), digging(1, 0),
+        *(digging(step % 2, 1 + (step > 4) + (step > 9)) for step in range(16)),
+        digging(0, 3, "open"), digging(0, 3, "happy", "smile"), digging(0, 2, "happy", "smile"),
+        digging(0, 1, "happy", "smile"), standing(eyes="happy", mouth="smile"),
+    ], 140),
+    "sneeze": ([
+        standing(), standing(eyes="closed"), sneezing(0, 0, "down"),
+        sneezing(-1, 0, "closed", "half"), sneezing(-1, -1, "closed", "half"),
+        sneezing(-2, -1, "closed", "open"), sneezing(-2, -1, "closed", "open"),
+        sneezing(1, 3, "closed", "open"), sneezing(1, 4, "closed", "half"), sneezing(1, 3, "closed"),
+        sneezing(0, 1, "closed"), sneezing(1, 1, "closed"), sneezing(-1, 1, "closed"),
+        sneezing(0, 0, "open"), standing(eyes="closed"), standing(),
+    ], 140),
+    "butterfly": ([
+        standing(), standing(tail=TAIL_SWAY), standing(eyes="closed"),
+        standing(bob=1, mouth="smile"), standing(bob=2, tail=TAIL_SWAY, mouth="smile"),
+        *(running(step) for step in range(6)), pouncing(3), pouncing(5), pouncing(3),
+        *(running(step) for step in range(5)), pouncing(3), pouncing(5), pouncing(3),
+        sitting("open"), sitting("open"),
+        *(sitting(eyes, "smile", tail=tail) for eyes, tail in (
+            ("open", TAIL_DOWN), ("happy", TAIL_DOWN), ("happy", TAIL_DOWN), ("happy", TAIL_DOWN))),
+        sitting("open", "half"), sitting("open"),
+    ], 140),
+    "music": ([
+        nodding(0), nodding(2), nodding(0, tail=TAIL_SWAY), nodding(2, tail=TAIL_SWAY),
+        nodding(0, "closed"), nodding(2, "closed"), nodding(0, tail=TAIL_SWAY), nodding(2),
+    ], 240),
     }
 
 
+# Кадры, которые программа показывает зеркально: так он кружится, а вещи остаются на месте.
+TURNED = {"tail": [index for index in range(2, 22) if index % 8 in (2, 3, 4, 5)]}
 POSES = {"hang": 5, "hang_dizzy": 5}  # сколько наклонов лежит в полоске друг за другом
 
 
@@ -588,6 +737,8 @@ def save_strips(folder, redraw):
         }
         if name in POSES:
             meta[name]["poses"] = POSES[name]
+        if name in TURNED:
+            meta[name]["turned"] = TURNED[name]
     return meta
 
 

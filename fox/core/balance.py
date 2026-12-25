@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fox.core.categories import Category
 from fox.core.achievements import Achievement, AchievementKind
+from fox.core.boredom import BoredomRule
 from fox.core.character import CharacterRule
 from fox.core.focus import FocusRule
 from fox.core.items import Evolution, Item, ItemKind
@@ -60,6 +61,7 @@ class Balance:
     breaks: BreakRule
     focus: FocusRule
     character: CharacterRule
+    boredom: BoredomRule
     hero_levels: LevelCurve
     skill_levels: LevelCurve
     quests: tuple
@@ -96,7 +98,8 @@ def load_balance(path=BALANCE_PATH):
             },
             breaks=BreakRule(**{k: _number(v) for k, v in data["breaks"].items()}),
             focus=FocusRule(**{k: _number(v) for k, v in data["focus"].items()}),
-            character=_character(data["character"]),
+            character=_section(CharacterRule, "character", data["character"]),
+            boredom=_section(BoredomRule, "boredom", data["boredom"]),
             hero_levels=_curve(data["levels"]["hero"]),
             skill_levels=_curve(data["levels"]["skill"]),
             quests=tuple(_quest(item) for item in data["quests"]),
@@ -177,11 +180,11 @@ def _achievement(data):
     )
 
 
-def _character(data):
-    needed = {field.name for field in fields(CharacterRule)}
+def _section(rule, name, data):
+    needed = {field.name for field in fields(rule)}
     if missing := sorted(needed - set(data)):  # например, вернули файл из прошлой версии
-        raise ValueError(f"в разделе character не хватает: {', '.join(missing)}")
-    return CharacterRule(**{name: _numbers(value) for name, value in data.items()})
+        raise ValueError(f"в разделе {name} не хватает: {', '.join(missing)}")
+    return rule(**{key: _numbers(value) for key, value in data.items()})
 
 
 def _numbers(value):

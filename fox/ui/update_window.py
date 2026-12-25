@@ -93,7 +93,7 @@ class UpdateWindow(QWidget):
         row.addWidget(self.cancel_button)
         row.addWidget(self.update_button)
         for widget in (self.version_label, self.status_label, self.bar, self.notes, self.note_label):
-            layout.addWidget(widget)
+            layout.addWidget(widget, 1 if widget is self.notes else 0)  # описание занимает всё место
         layout.addStretch()
         layout.addLayout(row)
         updates.changed.connect(self.refresh)

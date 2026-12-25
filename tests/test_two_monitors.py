@@ -266,3 +266,26 @@ def test_messages_are_silent_while_a_game_is_open(desk, monkeypatch):
     desk.windows = []
     FoxApp._remind(app, "итог дня")
     assert played == ["reminder"]
+
+
+def test_bell_is_silent_during_focus_and_games(desk, monkeypatch):
+    rung = []
+    monkeypatch.setattr("fox.app.sound.play_if_silent", rung.append)
+    app = SimpleNamespace(
+        pet_window=desk.window, focus=SimpleNamespace(active=False),
+        reminders=SimpleNamespace(preferences=SimpleNamespace(sounds=True)),
+    )
+    app._play = lambda *args: FoxApp._play(app, *args)
+    app.focus.active = True
+    FoxApp._jingle(app)
+    app.focus.active, desk.windows = False, [VIDEO]
+    FoxApp._jingle(app)
+    desk.windows, app.reminders.preferences.sounds = [], False
+    FoxApp._jingle(app)
+    assert rung == []
+    app.reminders.preferences.sounds = True
+    FoxApp._jingle(app)
+    assert rung == ["bell"]
+    desk.window.set_hidden_by_user(True)
+    FoxApp._jingle(app)
+    assert rung == ["bell"]

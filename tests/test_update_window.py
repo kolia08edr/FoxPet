@@ -86,6 +86,22 @@ def test_found_and_installed(make):
     assert window.restarts == [1]
 
 
+def test_long_notes_in_two_languages_can_be_scrolled(make):
+    updates, window = make()
+    bullets = "\n".join(f"- пункт {i}: " + "длинное описание " * 9 for i in range(12))
+    updates.source.result["body"] = f"Русский\n---\n{bullets}\n\nEnglish\n---\n{bullets}"
+    updates.check()
+    wait(updates, UpdateState.FOUND)
+    window.show()
+    QApplication.processEvents()
+    bar, across = window.notes.verticalScrollBar(), window.notes.horizontalScrollBar()
+    assert bar.value() == 0 and bar.maximum() > 0 and across.maximum() == 0
+    bar.setValue(bar.maximum())
+    updates._show_progress(5)
+    assert bar.value() == bar.maximum()  # полоса загрузки не возвращает текст к началу
+    window.close()
+
+
 @pytest.mark.parametrize("version", ["1.2.0", "2.0.0"])
 def test_same_or_older_release_is_not_offered(make, version):
     updates, window = make(version=version)

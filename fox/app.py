@@ -1,6 +1,7 @@
 """Собирает приложение из частей."""
 
 import argparse
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from fox.activity_service import ActivityService
 from fox.character_service import CharacterService, collect_facts
 from fox.core.balance import load_balance
+from fox.core.boredom import Boredom
 from fox.core.character import CursorPlay, Topic
 from fox.core.pet import Pet, State
 from fox.core.phrases import PhraseError, load_phrases
@@ -51,6 +53,14 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def instance_name(data_dir):
+    """Второй лисёнок нужен только для другой базы, например временной."""
+    if data_dir == default_data_dir():
+        return "FoxPetSingleInstance"
+    path = os.path.normcase(data_dir.resolve())
+    return f"FoxPetSingleInstance-{hashlib.sha256(path.encode()).hexdigest()[:16]}"
+
+
 def start_position():
     """Над полом главного монитора, правее середины."""
     monitors = desktop.monitors()
@@ -71,7 +81,10 @@ class FoxApp:
             can_show=lambda: self.pet_window.can_tell(),
         )
         self.pet = Pet(*start_position())
-        self.pet_window = PetWindow(self.pet, self.game.look, CursorPlay(balance.character))
+        self.pet_window = PetWindow(
+            self.pet, self.game.look, CursorPlay(balance.character), Boredom(balance.boredom),
+            balance.boredom.bell_pause_seconds,
+        )
         self.tray = Tray()
         self.bubble = Bubble(self.pet_window)
         self.reminders = ReminderService(
@@ -115,6 +128,7 @@ class FoxApp:
         self.rewards.announced.connect(self._announce)
         self.character.remarked.connect(self._remark)
         self.pet_window.touched.connect(self.character.touched)
+        self.pet_window.jingled.connect(self._jingle)
         self.pet_window.clicked.connect(self.main_window.open)
         self.tray.open_requested.connect(self.main_window.open)
         self.tray.hide_toggled.connect(self.pet_window.set_hidden_by_user)
@@ -123,8 +137,9 @@ class FoxApp:
         self.tray.show_focus(self.focus)
         self.tray.pause_toggled.connect(self.service.set_paused)
         self.tray.quit_requested.connect(qt.quit)
-        self.service.paused_changed.connect(self.tray.show_paused)
-        self.tray.show_paused(self.service.paused)
+        for show in (self.tray.show_paused, self.pet_window.set_paused):
+            self.service.paused_changed.connect(show)
+            show(self.service.paused)
         qt.aboutToQuit.connect(self.close)
 
     def _set_studying(self, studying):
@@ -159,6 +174,7 @@ class FoxApp:
     def _remind(self, text, sound="reminder"):
         """Напоминание приходит, даже если питомца скрыли через трей."""
         self.character.quiet()
+        self.pet_window.calm()
         if self.pet_window.hidden_by_user:
             self.tray.showMessage("Лисёнок", text, self.tray.icon())
         else:
@@ -172,10 +188,14 @@ class FoxApp:
         elif topic is Topic.NIGHT:
             self.pet.yawn()
 
-    def _play(self, name):
+    def _jingle(self):
+        if not self.focus.active and self.pet_window.isVisible():
+            self._play("bell", sound.play_if_silent)
+
+    def _play(self, name, play=None):
         """Пока на каком-нибудь мониторе идёт игра или видео, молчит."""
         if self.reminders.preferences.sounds and not self.pet_window.fullscreen_now():
-            sound.play(name)
+            (play or sound.play)(name)
 
     def start(self):
         self.tray.show()
@@ -196,7 +216,7 @@ class FoxApp:
 
 def run(argv=None):
     args = parse_args(argv)
-    instance = desktop.SingleInstance("FoxPetSingleInstance")
+    instance = desktop.SingleInstance(instance_name(args.data_dir))
     if instance.already_running:
         return 0
     qt = QApplication(sys.argv[:1])

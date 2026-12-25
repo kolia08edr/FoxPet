@@ -23,6 +23,7 @@ MAX_STEP = 0.1  # после сна ПК питомец не должен «пр
 MIN_EDGE = 120  # короче этого край окна не годится для прогулки
 SCRUFF = 0.2  # на какой доле высоты картинки загривок, за который его держат
 HOLD_HALF = 0.05  # за столько секунд загривок проходит полпути до курсора
+HEADPHONES, BELL = "headphones", "bell"  # вещи, которые оживают; id из balance.toml
 
 
 class PetWindow(QWidget):
@@ -31,9 +32,13 @@ class PetWindow(QWidget):
     hidden = Signal()
     shown = Signal()
     touched = Signal(object)  # Topic: взяли, потрясли, уронили, погладили, разбудили
+    jingled = Signal()  # идёт с колокольчиком
 
-    def __init__(self, pet, look=Look(), play=None):
-        """play — CursorPlay, если лисёнок умеет ловить курсор."""
+    def __init__(self, pet, look=Look(), play=None, boredom=None, bell_pause=0.0):
+        """play — CursorPlay, если лисёнок умеет ловить курсор; boredom — если умеет скучать.
+
+        bell_pause — сколько секунд колокольчик молчит после звона.
+        """
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
@@ -48,6 +53,10 @@ class PetWindow(QWidget):
 
         self.pet = pet
         self._play = play
+        self._boredom = boredom
+        self._bell_pause = bell_pause
+        self._next_jingle = 0.0
+        self._paused = False
         self.hidden_by_user = False
         self.hidden_by_fullscreen = False  # на его мониторе полный экран
         self._screens = ScreenWatch()
@@ -98,6 +107,19 @@ class PetWindow(QWidget):
         self.pet.set_platforms(self._platforms())
         if self.isVisible():
             self._watch_cursor()
+            self._amuse()
+            self._tick()
+            self._jingle()
+
+    def set_paused(self, paused):
+        """Пока учёт на паузе, занятий от скуки нет."""
+        self._paused = paused
+        if paused:
+            self.calm()
+
+    def calm(self):
+        """Прерывает игру или занятие от скуки сразу, не дожидаясь следующего кадра."""
+        if self.pet.calm() and self.isVisible():
             self._tick()
 
     def fullscreen_now(self):
@@ -152,6 +174,8 @@ class PetWindow(QWidget):
             return
         if visible:
             self._last_tick = time.monotonic()
+            if self._boredom:
+                self._boredom.postpone(self._last_tick)
             self._position = None
             self._place()  # до показа, чтобы не мелькнуть на старом месте поверх игры
             self.show()
@@ -160,6 +184,7 @@ class PetWindow(QWidget):
             self.shown.emit()
         else:
             self._cancel_drag()
+            self.pet.calm()
             self._timer.stop()
             self.hide()
             self.hidden.emit()
@@ -167,6 +192,8 @@ class PetWindow(QWidget):
     def set_look(self, look):
         self._look = look
         self._pixmaps = {}
+        if self.pet.state is State.MUSIC and look.hat != HEADPHONES:
+            self.calm()
         self.update()
 
     # --- анимация ---------------------------------------------------------
@@ -241,10 +268,34 @@ class PetWindow(QWidget):
             if self.pet.play(cursor[0], self._gap()):
                 self._play.started(seconds)
 
+    # --- скука и вещи -----------------------------------------------------
+
+    def _amuse(self):
+        if self._boredom is None or self._press is not None:
+            return
+        seconds = time.monotonic()
+        if self._paused or self._view.busy:
+            self._boredom.postpone(seconds)
+            return
+        half = self._size() / 2
+        state = self._boredom.pick(seconds, self.pet, half, self._look.hat == HEADPHONES)
+        if state and self.pet.amuse(state, half):
+            self._last_tick = seconds  # чтобы рисунки и время занятия шли вровень
+
+    def _jingle(self):
+        walking = self.pet.motion is Motion.GROUND and self.pet.state is State.WALK
+        if not walking or self._look.thing != BELL or self._view.busy:
+            return
+        seconds = time.monotonic()
+        if seconds >= self._next_jingle:
+            self._next_jingle = seconds + self._bell_pause
+            self.jingled.emit()
+
     # --- мышь -------------------------------------------------------------
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self.calm()
             self._press = (desktop.cursor_position(), (self.pet.x, self.pet.y))
 
     def mouseMoveEvent(self, event):

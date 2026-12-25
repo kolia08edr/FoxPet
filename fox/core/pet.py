@@ -25,10 +25,17 @@ class State(str, Enum):
     DIZZY = "dizzy"
     PETTED = "petted"
     GRUMBLE = "grumble"  # разбудили
+    TAIL = "tail"  # гоняется за хвостом
+    DIG = "dig"
+    SNEEZE = "sneeze"
+    BUTTERFLY = "butterfly"
+    MUSIC = "music"  # качает головой в наушниках
 
 
 # Ответы на прикосновения: доигрываются до конца, другие занятия их не обрывают.
 REACTIONS = {State.SHAKE, State.DIZZY, State.PETTED, State.GRUMBLE}
+# Занятия от скуки: их, наоборот, прерывает что угодно.
+AMUSEMENTS = {State.TAIL, State.DIG, State.SNEEZE, State.BUTTERFLY, State.MUSIC}
 
 
 class Motion(Enum):
@@ -66,6 +73,14 @@ class PetConfig:
     swing_speed: float = 600.0  # при такой скорости руки отклоняется сильнее всего
     swing_force: float = 90.0
     swing_damping: float = 3.0
+    # Занятия от скуки длятся столько, сколько идут их рисунки в tools/make_sprites.py.
+    tail_time: float = 2.86
+    dig_time: float = 3.36
+    sneeze_time: float = 2.24
+    butterfly_time: float = 4.2
+    butterfly_run: tuple = (0.7, 3.08)  # с какой по какую секунду бежит за бабочкой
+    butterfly_speed: float = 60.0
+    music_time: float = 5.76
     turn_pause: float = 0.35  # на весу разворачивается не чаще, иначе при тряске мельтешит
 
 
@@ -105,6 +120,12 @@ class Pet:
         self._swing = self._swing_speed = 0.0  # -1 — лапы отнесло влево, 1 — вправо
         self._hand_x = 0.0  # где была рука в прошлый раз
         self._since_turn = 0.0
+        self._half = 0.0  # половина ширины рисунка, чтобы не копать за краем
+
+    @property
+    def busy(self):
+        """Занят чем-то, кроме обычной прогулки: учится, спит, грустит, играет."""
+        return bool(self.forced_state) or self.state not in (State.STAND, State.WALK)
 
     @property
     def moving(self):
@@ -113,7 +134,9 @@ class Pet:
             return True
         if self.motion is Motion.DRAG:
             return bool(self._swing or self._swing_speed) or self.x != self._hand_x
-        return self.motion is Motion.GROUND and self.state in (State.WALK, State.CATCH)
+        return self.motion is Motion.GROUND and self.state in (
+            State.WALK, State.CATCH, State.BUTTERFLY,
+        )
 
     @property
     def pose(self):
@@ -207,17 +230,35 @@ class Pet:
 
     def play(self, x, gap):
         """Начинает ловить курсор. False, если занят."""
-        idle = self.state in (State.STAND, State.WALK) and not self.forced_state
-        if self.motion is not Motion.GROUND or not idle:
+        if self.motion is not Motion.GROUND or self.busy:
             return False
         self._enter(State.CATCH)
         self.aim(x, gap)
         return True
 
     def calm(self):
-        """Перестаёт ловить курсор."""
-        if self.state is State.CATCH:
-            self._enter(State.STAND)
+        """Перестаёт ловить курсор или бросает занятие от скуки. False, если был занят другим."""
+        if self.state is not State.CATCH and self.state not in AMUSEMENTS:
+            return False
+        self._enter(State.STAND)
+        return True
+
+    def amuse(self, state, half):
+        """Начинает занятие от скуки. half — половина ширины рисунка. False, если занят."""
+        if self.motion is not Motion.GROUND or self.busy:
+            return False
+        self._half = half
+        if state is State.BUTTERFLY:  # бабочка улетает туда, где больше места
+            self.facing = 1 if self._ahead(1) >= self._ahead(-1) else -1
+        self._enter(state)
+        return True
+
+    def room(self, half):
+        """Сколько можно пробежать, чтобы рисунок не вышел за край. Меньше нуля — уже выходит."""
+        if self.platform is None:
+            return -1.0
+        ahead = self._ahead(1) - half, self._ahead(-1) - half
+        return max(ahead) if min(ahead) >= 0 else -1.0
 
     def run_in(self, platforms, x, y, facing):
         """Появляется на полу у края монитора и вбегает внутрь."""
@@ -377,6 +418,9 @@ class Pet:
         if t >= 1.0:
             self._land(jump.target)
 
+    def _ahead(self, facing):
+        return self.platform.right - self.x if facing > 0 else self.x - self.platform.left
+
     def _margin(self, platform):
         return min(self.config.edge_margin, (platform.right - platform.left) / 2)
 
@@ -409,6 +453,8 @@ class Pet:
             self._time_left = config.petted_time
         elif state is State.GRUMBLE:
             self._time_left = config.grumble_time
+        elif state in AMUSEMENTS:
+            self._time_left = getattr(config, f"{state.value}_time")
         else:
             self._time_left = math.inf
 
@@ -417,6 +463,12 @@ class Pet:
             return
         if self.state is State.CATCH:
             self._chase(dt)
+        elif self.state is State.BUTTERFLY:
+            self._flutter(dt)
+        # Окно под ним могли сделать уже.
+        if self.state in (State.DIG, State.BUTTERFLY) and self.room(self._half) < 0:
+            self.calm()
+            return
         self._time_left -= dt
         if self._time_left <= 0:
             self._choose_next()
@@ -473,6 +525,13 @@ class Pet:
         target = min(max(self.x + self.facing * step, left), right)
         if (target - self.x) * self.facing > 0:  # у самого края назад не отскакивает
             self.x = float(target)
+
+    def _flutter(self, dt):
+        """Бежит за бабочкой, но останавливается там, где рисунок дошёл бы до края."""
+        start, end = self.config.butterfly_run
+        if start <= self.config.butterfly_time - self._time_left < end:
+            step = self.config.butterfly_speed * dt
+            self.x += self.facing * max(min(step, self._ahead(self.facing) - self._half), 0.0)
 
     def _walk(self, dt):
         """Шаг по поверхности. False — если питомец с неё спрыгнул."""

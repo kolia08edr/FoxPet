@@ -61,7 +61,8 @@ def load_animations(size, look=Look()):
             if over:  # сердечки и звёздочки видны и поверх шапки
                 painter.drawPixmap(0, 0, over, index * source, 0, source, source)
             painter.end()
-            right.append(_enlarge(frame, size))
+            turned = index in info.get("turned", ())  # на этом кадре он развернулся
+            right.append(_enlarge(frame.transformed(mirror) if turned else frame, size))
         result[state] = Animation(
             right, [f.transformed(mirror) for f in right], info["frame_ms"], info.get("poses", 1)
         )

@@ -110,4 +110,29 @@ DEFAULT_RULES = (
     Rule("steam, steamwebhelper, EpicGamesLauncher, WorldOfTanks, wgc", "", Category.GAMES),
     Rule("vlc, mpc-hc64, Microsoft.Media.Player", "", Category.REST, IdleMode.VIDEO),
     Rule("Telegram, Discord, Spotify", "", Category.REST),
+    # В самом конце: чат «Claude» в Telegram или видео о нём — всё ещё отдых.
+    Rule("claude", "", Category.STUDY),
+    Rule("", "Claude", Category.STUDY),
 )
+
+# Что один раз добавляется в базу прежних версий: правило, его программа и заголовок окна.
+_ADDED_RULES = (
+    (Rule("WINWORD", "", Category.STUDY), "winword", "Word"),
+    (Rule("claude", "", Category.STUDY), "claude", "Claude"),
+    (Rule("", "Claude", Category.STUDY), None, "Claude"),
+)
+
+
+def missing_rules(rules):
+    """Новые готовые правила, программу или слово которых не охватывает ни одно из rules."""
+    return [rule for rule, program, title in _ADDED_RULES
+            if not any(_covers(own, program, title) for own in rules)]
+
+
+def _covers(rule, program, title):
+    programs = {normalize_program(p) for p in split_list(rule.programs)}
+    if program in programs:
+        return True
+    if program and programs:
+        return False  # правило о других программах
+    return any(_has_word(title, word) for word in split_list(rule.words))

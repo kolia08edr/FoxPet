@@ -75,6 +75,27 @@ def test_removed_default_rules_do_not_return(path):
     db.close()
 
 
+def test_new_rules_are_added_to_an_old_database_once(path):
+    own = [Rule("chrome", "Игра", Category.GAMES), Rule("WINWORD", "", Category.ORDER),
+           Rule("", "YouTube", Category.REST, IdleMode.VIDEO)]
+    db = Database(path)
+    db.save_rules(own)
+    db.save_segment(segment())
+    db._db.execute("PRAGMA user_version = 5")  # так выглядит база версий 1.1.0 и 1.2.0
+    history = db._db.execute("SELECT * FROM activity").fetchall()
+    db.close()
+    db = Database(path)
+    claude, site = Rule("claude", "", Category.STUDY), Rule("", "Claude", Category.STUDY)
+    assert db.rules() == [*own, claude, site]
+    assert db._db.execute("SELECT * FROM activity").fetchall() == history
+    kept = [own[0], Rule("claude", "", Category.REST)]
+    db.save_rules(kept)  # одно удалил, другое изменил
+    db.close()
+    db = Database(path)
+    assert db.rules() == kept
+    db.close()
+
+
 def test_clear_history_leaves_no_trace_in_file(db, path):
     db.save_segment(segment())
     assert b"secretapp" in path.read_bytes()
@@ -149,5 +170,5 @@ def test_stage_two_database_is_upgraded_and_rewarded(path):
     db.reward_activity(load_balance())
     assert db.totals(NOON.date()) == {Category.STUDY: 3600}
     assert db.experience() == {Skill.INTELLECT: 60}
-    assert db.rules() == []
+    assert len(db.rules()) == 3  # только новые: своих в этой базе не было
     db.close()

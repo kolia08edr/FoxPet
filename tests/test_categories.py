@@ -1,7 +1,7 @@
 import pytest
 
 from fox.core.categories import (
-    DEFAULT_RULES, Category, IdleLimits, IdleMode, Rule, classify,
+    DEFAULT_RULES, Category, IdleLimits, IdleMode, Rule, classify, missing_rules,
 )
 
 
@@ -13,9 +13,37 @@ from fox.core.categories import (
     ("WorldOfTanks.exe", "WoT Client", Category.GAMES),
     ("explorer.exe", "Документы", Category.ORDER),
     ("unknown.exe", "что-то", Category.OTHER),
+    ("WINWORD.EXE", "Реферат - Word", Category.STUDY),
+    ("claude.exe", "Claude", Category.STUDY),
+    ("claude.exe", "", Category.STUDY),
+    ("chrome.exe", "Разбор задачи - Claude - Google Chrome", Category.STUDY),
+    ("chrome.exe", "Claude умеет всё - YouTube", Category.REST),
+    ("Telegram.exe", "Claude", Category.REST),
 ])
 def test_default_rules(program, title, category):
     assert classify(DEFAULT_RULES, program, title).category is category
+
+
+WORD, CLAUDE, SITE = (
+    Rule("WINWORD", "", Category.STUDY), Rule("claude", "", Category.STUDY),
+    Rule("", "Claude", Category.STUDY),
+)
+
+
+@pytest.mark.parametrize("own, added", [
+    ([], [WORD, CLAUDE, SITE]),
+    (DEFAULT_RULES, []),
+    ([rule for rule in DEFAULT_RULES if "laude" not in rule.programs + rule.words], [CLAUDE, SITE]),
+    ([Rule("winword.exe", "", Category.ORDER)], [CLAUDE, SITE]),
+    ([Rule("", "Word", Category.ORDER)], [CLAUDE, SITE]),
+    ([Rule("Claude.exe, chrome", "", Category.REST)], [WORD, SITE]),
+    ([Rule("", "claude", Category.CREATIVE)], [WORD]),  # окно программы тоже называется Claude
+    ([Rule("chrome", "Claude", Category.REST)], [WORD, CLAUDE]),
+    ([Rule("", "Claude Code", Category.REST)], [WORD, CLAUDE, SITE]),
+    ([Rule("", "", Category.REST)], [WORD, CLAUDE, SITE]),
+])
+def test_only_missing_rules_are_added(own, added):
+    assert missing_rules(own) == added
 
 
 @pytest.mark.parametrize("typed", ["Code", "code.exe", " CODE.EXE ", "notepad, Code"])

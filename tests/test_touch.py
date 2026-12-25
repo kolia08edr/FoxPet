@@ -27,6 +27,8 @@ FLOOR = Platform(FLOOR_ID, 0, 1920, 1032)
 FORMS = [""] + [f"{skill}_{stage}" for skill in ("creativity", "health", "intellect", "order")
                 for stage in (2, 3)]
 ITEMS = load_balance().items
+DRAWN = ("hang", "hang_dizzy", "fly", "shake", "dizzy", "petted", "grumble", "tail", "dig", "sneeze",
+         "butterfly", "music")
 
 
 def grounded(state=None):
@@ -225,7 +227,7 @@ def test_every_form_has_every_animation(qt, form):
 def test_every_item_is_visible_in_new_animations(qt, item):
     look = Look(**{item.kind.value: item.id})
     plain, dressed = load_animations(32), load_animations(32, look)
-    for state in ("hang", "hang_dizzy", "fly", "shake", "dizzy", "petted", "grumble"):
+    for state in DRAWN:
         if item.kind is ItemKind.HOUSE and state != "grumble":
             continue  # домик стоит на земле и виден, только когда он спит
         for before, after in zip(plain[state].right, dressed[state].right):
@@ -234,7 +236,7 @@ def test_every_item_is_visible_in_new_animations(qt, item):
 
 def test_heads_are_described_for_every_frame():
     meta = json.loads((SPRITES_DIR / "animations.json").read_text(encoding="utf-8"))
-    for state in ("hang", "hang_dizzy", "fly", "shake", "dizzy", "petted", "grumble"):
+    for state in DRAWN:
         heads = meta["states"][state]["heads"]
         assert all(y >= 4 for _, y in heads)  # выше самая высокая шапка не поместится
 
