@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 from fox.core.categories import (
     CATEGORY_NAMES, IDLE_MODE_NAMES, Category, IdleLimits, IdleMode, Rule, normalize_program,
 )
+from fox.core.character import FREQUENCY_NAMES
 from fox.core.reminders import Preferences
 from fox.core.text import format_duration
 from fox.core.tracker import Status
@@ -153,9 +154,20 @@ class SettingsTab(QScrollArea):
         self.sound_box = QCheckBox("Звуки")
         self.sound_box.setChecked(preferences.sounds)
         layout.addWidget(self.sound_box)
-        self.remarks_box = QCheckBox("Реплики про учёбу, игры и позднюю ночь")
+        self.remarks_box = QCheckBox("Реплики лисёнка")
         self.remarks_box.setChecked(preferences.remarks)
-        layout.addWidget(self.remarks_box)
+        self.frequency_box = _QuietComboBox()
+        for value, name in FREQUENCY_NAMES.items():
+            self.frequency_box.addItem(name, value)
+        known = self.frequency_box.findData(preferences.remark_frequency)
+        self.frequency_box.setCurrentIndex(known if known >= 0 else self.frequency_box.findData("usual"))
+        self.frequency_box.setEnabled(preferences.remarks)
+        self.remarks_box.toggled.connect(self.frequency_box.setEnabled)
+        row = QHBoxLayout()
+        row.addWidget(self.remarks_box)
+        row.addWidget(self.frequency_box)
+        row.addStretch()
+        layout.addLayout(row)
         self.autostart_box = QCheckBox("Запускать вместе с Windows")
         self.autostart_box.setChecked(autostart.is_enabled())
         self.autostart_box.toggled.connect(self._set_autostart)
@@ -163,6 +175,7 @@ class SettingsTab(QScrollArea):
 
         for check in (self.break_box, self.summary_box, self.sound_box, self.remarks_box):
             check.toggled.connect(self._save_preferences)
+        self.frequency_box.currentIndexChanged.connect(self._save_preferences)
         self.break_spin.valueChanged.connect(self._save_preferences)
         self.summary_time.timeChanged.connect(self._save_preferences)
         return box
@@ -185,6 +198,7 @@ class SettingsTab(QScrollArea):
             summary_time=self.summary_time.time().toString("HH:mm"),
             sounds=self.sound_box.isChecked(),
             remarks=self.remarks_box.isChecked(),
+            remark_frequency=self.frequency_box.currentData(),
         ))
 
     def _set_autostart(self, enabled):
@@ -344,7 +358,7 @@ class SettingsTab(QScrollArea):
 
 
 class _QuietComboBox(QComboBox):
-    """Не меняет значение, когда таблицу прокручивают колесом."""
+    """Не меняет значение, когда вкладку или таблицу прокручивают колесом."""
 
     def wheelEvent(self, event):
         event.ignore()

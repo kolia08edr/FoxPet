@@ -1,5 +1,7 @@
 """Собирает программу в dist/FoxPet (запускать FoxPet.exe).
 
+Если лисёнок запущен оттуда, dist не меняется, а сборка ложится в build/app/FoxPet.
+
 Запуск: .venv\\Scripts\\python.exe tools\\build.py
 
 config и assets копируются из проекта заново, поэтому свои правки вносите в проект:
@@ -22,7 +24,7 @@ from fox.core.update import write_manifest
 from fox.version import VERSION
 
 BUILD, DIST = ROOT / "build", ROOT / "dist"
-APP = DIST / "FoxPet"
+SPARE = BUILD / "app"
 ICON_SIZES = (16, 32, 48, 64, 128, 256)
 
 
@@ -56,18 +58,36 @@ def make_icon(path):
     path.write_bytes(header + b"".join(pictures))
 
 
+def is_running(exe):
+    """Windows не даёт открыть на запись файл запущенной программы."""
+    try:
+        with exe.open("r+b"):
+            return False
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        return True
+
+
 def main():
+    """Собирает программу и возвращает её папку."""
+    target = DIST
+    if is_running(DIST / "FoxPet" / "FoxPet.exe"):
+        target = SPARE
+        print(f"Лисёнок запущен из {DIST}, поэтому собираю в {target}")
+    app = target / "FoxPet"
     BUILD.mkdir(exist_ok=True)
     make_icon(BUILD / "fox.ico")
     PyInstaller.__main__.run([
         str(ROOT / "FoxPet.spec"), "--noconfirm",
-        "--distpath", str(DIST), "--workpath", str(BUILD),
+        "--distpath", str(target), "--workpath", str(BUILD),
     ])
     for name in ("config", "assets"):
-        shutil.copytree(ROOT / name, APP / name)
-    write_manifest(APP, VERSION)
-    size = sum(f.stat().st_size for f in APP.rglob("*") if f.is_file())
-    print(f"Готово: версия {VERSION}, {APP / 'FoxPet.exe'}, вся папка {size / 2**20:.0f} МБ")
+        shutil.copytree(ROOT / name, app / name)
+    write_manifest(app, VERSION)
+    size = sum(f.stat().st_size for f in app.rglob("*") if f.is_file())
+    print(f"Готово: версия {VERSION}, {app / 'FoxPet.exe'}, вся папка {size / 2**20:.0f} МБ")
+    return app
 
 
 if __name__ == "__main__":

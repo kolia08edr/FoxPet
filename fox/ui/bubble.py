@@ -1,5 +1,6 @@
 """Облачко с репликой над лисёнком. Клик закрывает его."""
 
+import textwrap
 from collections import deque
 
 from PySide6.QtCore import QRectF, Qt, QTimer
@@ -10,6 +11,7 @@ from fox.system import desktop
 
 SHOW_MS = 6000
 MS_PER_LETTER = 70  # длинную реплику держим дольше
+CHAT_WIDTH = 34  # букв в строке реплики
 
 
 class Bubble(QLabel):
@@ -44,7 +46,7 @@ class Bubble(QLabel):
     def chat(self, text):
         """Реплика просто так. Если облачко занято или лисёнка не видно, пропадает."""
         if self._pet_window.isVisible() and not self.isVisible():
-            self.say(text)
+            self.say(textwrap.fill(text, CHAT_WIDTH))
             self._chatting = True
             self._current = None
 

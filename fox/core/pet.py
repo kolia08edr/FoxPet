@@ -18,6 +18,17 @@ class State(str, Enum):
     SAD = "sad"
     CATCH = "catch"
     STRETCH = "stretch"
+    HANG = "hang"  # держат за шкирку
+    HANG_DIZZY = "hang_dizzy"  # держат после тряски
+    FLY = "fly"  # отпустили высоко
+    SHAKE = "shake"  # отряхивается
+    DIZZY = "dizzy"
+    PETTED = "petted"
+    GRUMBLE = "grumble"  # разбудили
+
+
+# Ответы на прикосновения: доигрываются до конца, другие занятия их не обрывают.
+REACTIONS = {State.SHAKE, State.DIZZY, State.PETTED, State.GRUMBLE}
 
 
 class Motion(Enum):
@@ -45,6 +56,17 @@ class PetConfig:
     catch_time: float = 3.0
     chase_speed: float = 200.0
     run_in_time: float = 1.5  # вбегает на другой монитор с chase_speed
+    shake_time: float = 0.88
+    petted_time: float = 1.8  # столько ещё жмурится, когда гладить перестали
+    grumble_time: float = 2.08
+    dizzy_time: float = 2.6  # отсчёт идёт от конца тряски, даже пока его держат
+    high_drop: float = 2.2  # с какой высоты летит, а не просто встаёт; в размерах лисёнка
+    fly_gravity: float = 1300.0  # растопыренные лапы тормозят
+    max_fly_speed: float = 620.0
+    swing_speed: float = 600.0  # при такой скорости руки отклоняется сильнее всего
+    swing_force: float = 90.0
+    swing_damping: float = 3.0
+    turn_pause: float = 0.35  # на весу разворачивается не чаще, иначе при тряске мельтешит
 
 
 @dataclass
@@ -77,13 +99,28 @@ class Pet:
         self._time_left = 0.0
         self._speed = self.config.walk_speed
         self._aim = None  # за чем бежит: x и расстояние, ближе которого не подходит
+        self._high = None  # только что отпустили: выше скольких пикселей полетит
+        self._dizzy = 0.0  # сколько секунд ещё кружится голова
+        self._sleepy = False  # его разбудили, скоро досыпать
+        self._swing = self._swing_speed = 0.0  # -1 — лапы отнесло влево, 1 — вправо
+        self._hand_x = 0.0  # где была рука в прошлый раз
+        self._since_turn = 0.0
 
     @property
     def moving(self):
         """Меняется ли положение само по себе — нужна ли плавная анимация."""
         if self.motion in (Motion.FALL, Motion.JUMP):
             return True
+        if self.motion is Motion.DRAG:
+            return bool(self._swing or self._swing_speed) or self.x != self._hand_x
         return self.motion is Motion.GROUND and self.state in (State.WALK, State.CATCH)
+
+    @property
+    def pose(self):
+        """Наклон на весу от 0 до 4: 2 — висит прямо, больше — лапы вынесло вперёд."""
+        if self.motion is not Motion.DRAG:
+            return 2 if self.state in (State.HANG, State.HANG_DIZZY) else 0
+        return 2 + round(max(-1.0, min(self._swing, 1.0)) * 2) * self.facing
 
     def set_platforms(self, platforms):
         """Новая картина окон. Питомец едет вместе с окном, на котором стоит."""
@@ -115,22 +152,55 @@ class Pet:
     def force(self, state):
         """Закрепляет состояние (учёба, грусть). None возвращает обычное поведение."""
         self.forced_state = state
-        if self.motion is Motion.GROUND:
+        if self.motion is Motion.GROUND and self.state not in REACTIONS:
             self._enter(state or State.STAND)
 
     def cheer(self):
         """Короткая радость, например от клика."""
-        if self.motion is Motion.GROUND:
+        if self.motion is Motion.GROUND and self.state not in (State.SHAKE, State.DIZZY):
             self._enter(State.HAPPY)
+
+    def poke(self):
+        """По нему щёлкнули. True, если этим его разбудили."""
+        if self.state is State.GRUMBLE:
+            return False
+        if self.state is State.SLEEP and self.motion is Motion.GROUND:
+            self._enter(State.GRUMBLE)
+            return True
+        self.cheer()
+        return False
+
+    def stroke(self):
+        """Его гладят. Возвращает новое состояние или None, если ничего не изменилось."""
+        if self.motion is not Motion.GROUND:
+            return None
+        if self.state is State.PETTED:
+            self._time_left = self.config.petted_time
+            return None
+        if self.state in REACTIONS:
+            return None
+        self._enter(State.GRUMBLE if self.state is State.SLEEP else State.PETTED)
+        return self.state
+
+    def shake(self):
+        """Его трясут. True, если голова закружилась только что."""
+        if self.motion is not Motion.DRAG:
+            return False
+        self._dizzy = self.config.dizzy_time
+        if self.state is State.HANG_DIZZY:
+            return False
+        self._enter(State.HANG_DIZZY)
+        return True
 
     def yawn(self):
         """Зевает и засыпает, если не занят."""
-        if self.motion is Motion.GROUND and not self.forced_state:
+        free = not self.forced_state and self.state not in REACTIONS
+        if self.motion is Motion.GROUND and free:
             self._enter(State.YAWN)
 
     def stretch(self):
-        """False, если сейчас не получится: падает, прыгает или его несут."""
-        if self.motion is not Motion.GROUND:
+        """False, если сейчас не получится: падает, прыгает, его несут или только что трогали."""
+        if self.motion is not Motion.GROUND or self.state in REACTIONS:
             return False
         self._enter(State.STRETCH)
         return True
@@ -153,6 +223,7 @@ class Pet:
         """Появляется на полу у края монитора и вбегает внутрь."""
         self.platforms = list(platforms)
         self.x, self.y = float(x), float(y)
+        self._dizzy, self._sleepy = 0.0, False
         floors = [p for p in self.platforms if p.id == FLOOR_ID]
         self._land(min(floors, key=self._floor_distance))
         self.facing = facing
@@ -167,25 +238,56 @@ class Pet:
         self.motion = Motion.DRAG
         self.platform = None
         self._jump = None
-        self._enter(State.STAND)
+        self._sleepy = self._sleepy or self.state in (State.SLEEP, State.GRUMBLE)
+        self._swing = self._swing_speed = self._since_turn = 0.0
+        self._hand_x = self.x
+        self._enter(State.HANG_DIZZY if self._dizzy > 0 else State.HANG)
 
     def drag_to(self, x, y):
         if self.motion is Motion.DRAG:
-            if abs(x - self.x) >= 1:
-                self.facing = 1 if x > self.x else -1
             self.x, self.y = float(x), float(y)
 
-    def release(self):
+    def release(self, size=96):
+        """size — рост лисёнка в пикселях: от него зависит, высоко ли падать."""
         if self.motion is Motion.DRAG:
             self._start_fall()
+            self._high = size * self.config.high_drop
 
     def update(self, dt):
-        if self.motion is Motion.FALL:
+        if self._dizzy > 0:
+            self._dizzy = max(self._dizzy - dt, 0.0)
+        if self.motion is Motion.DRAG:
+            self._hang(dt)
+        elif self.motion is Motion.FALL:
             self._fall(dt)
         elif self.motion is Motion.JUMP:
             self._fly(dt)
         elif self.motion is Motion.GROUND:
             self._live(dt)
+
+    # --- в руке ---------------------------------------------------------
+
+    def _hang(self, dt):
+        """Качается, как маятник: отстаёт от руки, а когда она замирает, пролетает вперёд."""
+        if self.state is State.HANG_DIZZY and not self._dizzy:
+            self._enter(State.HANG)
+        if dt <= 0:
+            return
+        config = self.config
+        speed = (self.x - self._hand_x) / dt
+        self._hand_x = self.x
+        self._since_turn += dt
+        if speed * self.facing < -60 and self._since_turn >= config.turn_pause:
+            self.facing = -self.facing
+            self._since_turn = 0.0
+        target = max(-1.0, min(-speed / config.swing_speed, 1.0))
+        steps = min(math.ceil(dt / 0.02), 50)
+        for _ in range(steps):
+            force = config.swing_force * (target - self._swing)
+            self._swing_speed += (force - config.swing_damping * self._swing_speed) * dt / steps
+            self._swing += self._swing_speed * dt / steps
+        if not target and abs(self._swing) < 0.05 and abs(self._swing_speed) < 0.3 or dt > 1:
+            self._swing = self._swing_speed = 0.0
 
     # --- движение -------------------------------------------------------
 
@@ -194,6 +296,7 @@ class Pet:
         self.platform = None
         self._jump = None
         self._fall_speed = 0.0
+        self._high = None
         self.state = State.STAND
 
     def _land(self, platform):
@@ -202,15 +305,35 @@ class Pet:
         self.x = min(max(self.x, float(platform.left)), float(platform.right))
         self.y = float(platform.y)
         self._jump = None
-        self._enter(self.forced_state or State.STAND)
+        self._recover(State.SHAKE if self.state is State.FLY else None)
+
+    def _recover(self, state=None):
+        """Приходит в себя после прикосновения: голова, шерсть, досыпание — по очереди."""
+        if self._dizzy > 0:
+            self._enter(State.DIZZY)
+            self._time_left, self._dizzy = self._dizzy, 0.0
+        elif state:
+            self._enter(state)
+        elif self.forced_state:
+            self._enter(self.forced_state)
+        else:
+            self._enter(State.GRUMBLE if self._sleepy else State.STAND)
 
     def _fall(self, dt):
         if not self.platforms:
             return
-        speed = min(self._fall_speed + self.config.gravity * dt, self.config.max_fall_speed)
+        below = [p for p in self.platforms if p.holds(self.x) and self.y <= p.y]
+        if self._high is not None:
+            if below and min(p.y for p in below) - self.y > self._high:
+                self.state = State.FLY
+            self._high = None
+        config, flying = self.config, self.state is State.FLY
+        speed = min(
+            self._fall_speed + (config.fly_gravity if flying else config.gravity) * dt,
+            config.max_fly_speed if flying else config.max_fall_speed,
+        )
         self._fall_speed = speed
         new_y = self.y + speed * dt
-        below = [p for p in self.platforms if p.holds(self.x) and self.y <= p.y]
         if not below:
             # Мимо всех поверхностей (за краем экрана или под полом) — на ближайший пол.
             self._land(min(self.platforms, key=self._floor_distance))
@@ -263,6 +386,8 @@ class Pet:
         config = self.config
         self.state = state
         self._speed = config.walk_speed
+        if state not in REACTIONS and state not in (State.HANG, State.HANG_DIZZY):
+            self._sleepy = False
         if state is State.STAND:
             self._time_left = self.rng.uniform(*config.stand_time)
         elif state is State.WALK:
@@ -278,6 +403,12 @@ class Pet:
         elif state is State.CATCH:
             self._time_left = config.catch_time
             self._aim = None
+        elif state is State.SHAKE:
+            self._time_left = config.shake_time
+        elif state is State.PETTED:
+            self._time_left = config.petted_time
+        elif state is State.GRUMBLE:
+            self._time_left = config.grumble_time
         else:
             self._time_left = math.inf
 
@@ -292,9 +423,13 @@ class Pet:
 
     def _choose_next(self):
         previous = self.state
-        if self.forced_state:
+        if previous is State.DIZZY:
+            self._enter(State.SHAKE)
+        elif previous is State.SHAKE:
+            self._recover()
+        elif self.forced_state:
             self._enter(self.forced_state)
-        elif previous is State.YAWN:
+        elif previous in (State.YAWN, State.GRUMBLE):
             self._enter(State.SLEEP)
         elif previous is not State.STAND:
             self._enter(State.STAND)

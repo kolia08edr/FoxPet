@@ -18,7 +18,7 @@ SNOWFLAKES = (
     (13, 4), (14, 14), (15, 23), (16, 30), (17, 7), (18, 19), (19, 11), (20, 2), (21, 25),
     (22, 15), (23, 6), (24, 29), (25, 12), (26, 21), (27, 3), (28, 16), (28, 26),
 )
-HOUSE_STATE = "sleep"  # домик виден, когда лисёнок спит
+HOUSE_STATES = ("sleep", "grumble")  # домик виден, когда лисёнок спит или его разбудили
 
 
 @dataclass
@@ -26,10 +26,12 @@ class Animation:
     right: list
     left: list
     frame_ms: int
+    poses: int = 1  # сколько поз в полоске: у каждой одинаковое число кадров подряд
 
-    def frame(self, index, facing):
+    def frame(self, index, facing, pose=0):
         frames = self.right if facing > 0 else self.left
-        return frames[index % len(frames)]
+        count = len(frames) // self.poses
+        return frames[pose * count + index % count]
 
 
 def load_animations(size, look=Look()):
@@ -42,25 +44,35 @@ def load_animations(size, look=Look()):
     mirror = QTransform().scale(-1, 1)
     result = {}
     for state, info in meta["states"].items():
-        strip = QPixmap(str(folder / info["file"]))
-        if strip.isNull() or strip.height() != source or strip.width() % source:
-            raise ValueError(f"Спрайт {info['file']}: нужны кадры {source}x{source} в один ряд")
+        strip = _load_strip(folder / info["file"], source)
+        over = _load_strip(SPRITES_DIR / info["over"], source) if "over" in info else None
         right = []
         for index in range(strip.width() // source):
             frame = QPixmap(source, source)
             frame.fill(Qt.GlobalColor.transparent)
             painter = QPainter(frame)
-            if house and state == HOUSE_STATE:
+            if house and state in HOUSE_STATES:
                 painter.drawPixmap(0, 0, snowy(house, index) if look.snow else house)
             painter.drawPixmap(0, 0, strip, index * source, 0, source, source)
             heads = info["heads"]
             head = heads[min(index, len(heads) - 1)]
             for item in worn:
                 painter.drawPixmap(head[0] - base[0], head[1] - base[1], item)
+            if over:  # сердечки и звёздочки видны и поверх шапки
+                painter.drawPixmap(0, 0, over, index * source, 0, source, source)
             painter.end()
             right.append(_enlarge(frame, size))
-        result[state] = Animation(right, [f.transformed(mirror) for f in right], info["frame_ms"])
+        result[state] = Animation(
+            right, [f.transformed(mirror) for f in right], info["frame_ms"], info.get("poses", 1)
+        )
     return result
+
+
+def _load_strip(path, source):
+    strip = QPixmap(str(path))
+    if strip.isNull() or strip.height() != source or strip.width() % source:
+        raise ValueError(f"Спрайт {path.name}: нужны кадры {source}x{source} в один ряд")
+    return strip
 
 
 def snowy(house, index):

@@ -13,6 +13,7 @@ class Preferences:
     summary_time: str = "21:00"
     sounds: bool = True
     remarks: bool = True
+    remark_frequency: str = "usual"  # ключ из FREQUENCY_NAMES
 
 
 class BreakReminder:

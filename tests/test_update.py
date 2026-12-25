@@ -162,9 +162,12 @@ def test_bad_archives(entries):
 
 OLD = {
     EXE: "old", "_internal/lib.dll": "old", "_internal/gone/x.dll": "old",
-    "config/balance.toml": "old",
+    "config/balance.toml": "old", "config/phrases.toml": "old",
 }
-NEW = {EXE: "new", "_internal/lib.dll": "new", "config/balance.toml": "new", "assets/a.png": "new"}
+NEW = {
+    EXE: "new", "_internal/lib.dll": "new", "config/balance.toml": "new",
+    "config/phrases.toml": "new", "assets/a.png": "new",
+}
 
 
 def build(folder, files, version):
@@ -301,6 +304,7 @@ def installer(root, archive, monkeypatch):
 
 def test_replacement(root, installer):
     (root / "config/balance.toml").write_text("моё", encoding="utf-8")
+    (root / "config/phrases.toml").write_text("мои фразы", encoding="utf-8")
     (root / "notes.txt").write_text("чужой файл", encoding="utf-8")
     assert installer() == 0
     files = snapshot(root)
@@ -310,6 +314,7 @@ def test_replacement(root, installer):
     result = updater.read_result(root)
     assert result["ok"] and result["to"] == "1.2.0"
     assert files[result["saved"] + "/config/balance.toml"] == "моё".encode()
+    assert files[result["saved"] + "/config/phrases.toml"] == "мои фразы".encode()
     assert installer.started == [([root / EXE, "--data-dir", "D:/x"], "new")]
     assert read_manifest(root)[0] == "1.2.0"
     updater.clean(root)

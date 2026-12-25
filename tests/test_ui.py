@@ -106,10 +106,12 @@ def test_reminder_settings(tab, db):
     tab.break_spin.setValue(35)
     tab.summary_time.setTime(QTime(22, 30))
     tab.sound_box.setChecked(False)
+    tab.frequency_box.setCurrentIndex(tab.frequency_box.findData("often"))
     tab.remarks_box.setChecked(False)
     saved = db.preferences()
     assert (saved.break_minutes, saved.summary_time, saved.sounds) == (35, "22:30", False)
-    assert not saved.remarks
+    assert not saved.remarks and saved.remark_frequency == "often"
+    assert not tab.frequency_box.isEnabled()
 
 
 def test_autostart_box(tab, monkeypatch):

@@ -422,6 +422,13 @@ class Database:
     def save_stretch_day(self, day):
         self._save_setting("stretch_day", day.isoformat())
 
+    def remarks_state(self):
+        """Что и когда лисёнок уже говорил. Программ и заголовков окон здесь нет."""
+        return self._setting("remarks_state", {})
+
+    def save_remarks_state(self, state):
+        self._save_setting("remarks_state", state)
+
     def rules(self):
         rows = self._db.execute(
             "SELECT programs, words, category, idle_mode FROM rules ORDER BY position"

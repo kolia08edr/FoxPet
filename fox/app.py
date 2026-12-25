@@ -8,10 +8,11 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from fox.activity_service import ActivityService
-from fox.character_service import CharacterService
+from fox.character_service import CharacterService, collect_facts
 from fox.core.balance import load_balance
 from fox.core.character import CursorPlay, Topic
 from fox.core.pet import Pet, State
+from fox.core.phrases import PhraseError, load_phrases
 from fox.core.text import format_coins
 from fox.focus_service import FocusService
 from fox.game_service import GameService
@@ -28,6 +29,9 @@ from fox.ui.sprites import load_item
 from fox.ui.tray import Tray
 from fox.ui.update_window import UpdateWindow
 from fox.update_service import UpdateService
+
+
+CHEERFUL = {Topic.GAMES, Topic.RETURNED, Topic.STUDY_AFTER_GAME, Topic.DAY_DONE, Topic.BOSS_LOW}
 
 
 def default_data_dir():
@@ -55,7 +59,7 @@ def start_position():
 
 
 class FoxApp:
-    def __init__(self, qt, data_dir, balance, state=None, arguments=()):
+    def __init__(self, qt, data_dir, balance, phrases, state=None, arguments=()):
         self.database = Database(data_dir / "fox.db")
         self.service = ActivityService(self.database, balance)
         self.quests = QuestService(self.service, self.database, balance)
@@ -76,9 +80,10 @@ class FoxApp:
             focus=self.focus,
         )
         self.character = CharacterService(
-            self.service, self.focus, self.reminders, self.database, balance.character,
+            self.service, self.focus, self.reminders, self.database, balance.character, phrases,
             can_act=lambda: not self.pet_window.fullscreen_now() and self.pet_window.isVisible(),
             stretch=self.pet.stretch,
+            facts=lambda: collect_facts(self.service, self.quests, self.game, balance.character),
         )
         self.main_window = MainWindow(
             self.service, self.quests, self.game, self.rewards, self.reminders,
@@ -109,6 +114,7 @@ class FoxApp:
         self.reminders.reminded.connect(self._remind)
         self.rewards.announced.connect(self._announce)
         self.character.remarked.connect(self._remark)
+        self.pet_window.touched.connect(self.character.touched)
         self.pet_window.clicked.connect(self.main_window.open)
         self.tray.open_requested.connect(self.main_window.open)
         self.tray.hide_toggled.connect(self.pet_window.set_hidden_by_user)
@@ -161,7 +167,7 @@ class FoxApp:
 
     def _remark(self, topic, text):
         self.bubble.chat(text)
-        if topic is Topic.GAMES:
+        if topic in CHEERFUL:
             self.pet.cheer()
         elif topic is Topic.NIGHT:
             self.pet.yawn()
@@ -203,6 +209,10 @@ def run(argv=None):
         balance = load_balance()
         for item in balance.items:
             load_item(item.id)  # у каждой вещи должна быть картинка
+        phrases = load_phrases()
+    except PhraseError as error:
+        QMessageBox.critical(None, "Лисёнок", f"Ошибка в файле config/phrases.toml:\n{error}")
+        return 1
     except ValueError as error:
         QMessageBox.critical(None, "Лисёнок", f"Ошибка в файле config/balance.toml:\n{error}")
         return 1
@@ -210,6 +220,6 @@ def run(argv=None):
     if args.data_dir != default_data_dir():
         arguments = ["--data-dir", str(args.data_dir.resolve())]
     state = State(args.state) if args.state else None
-    app = FoxApp(qt, args.data_dir, balance, state, arguments)
+    app = FoxApp(qt, args.data_dir, balance, phrases, state, arguments)
     app.start()
     return qt.exec()

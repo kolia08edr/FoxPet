@@ -1,6 +1,6 @@
 """Собирает программу и архив для релиза: python tools/release.py
 
-Результат в release/: FoxPet-<версия>.zip и файл с его SHA-256.
+Результат в release/Релиз <версия>/: FoxPet-<версия>.zip и файл с его SHA-256.
 Ничего не публикует. Останавливается, если в файлах нашлись личные данные.
 """
 
@@ -88,14 +88,15 @@ def pack(app, target):
 
 
 def main():
-    build.main()
-    check_build(build.APP, VERSION)
-    problems = check_personal(build.APP)
+    app = build.main()
+    check_build(app, VERSION)
+    problems = check_personal(app)
     if problems:
         sys.exit("Архив не собран, сначала уберите:\n" + "\n".join(problems))
-    RELEASE.mkdir(exist_ok=True)
-    target = RELEASE / f"{PROGRAM}-{VERSION}.zip"
-    pack(build.APP, target)
+    folder = RELEASE / f"Релиз {VERSION}"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{PROGRAM}-{VERSION}.zip"
+    pack(app, target)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_name(target.name + ".sha256").write_text(
         f"{digest}  {target.name}\n", encoding="ascii", newline="\n",

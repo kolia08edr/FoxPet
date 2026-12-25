@@ -6,11 +6,12 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from fox.core.character import CursorPlay
+from fox.core.character import CursorPlay, Topic
 from fox.core.items import Look
 from fox.core.pet import Motion, State
 from fox.core.screens import Action, ScreenWatch, View
 from fox.core.surfaces import build_platforms
+from fox.core.touch import shaking, stroking
 from fox.system import desktop
 from fox.ui.sprites import load_animations
 
@@ -20,6 +21,8 @@ SCAN_MS = 500
 HIDDEN_SCAN_MS = 1500
 MAX_STEP = 0.1  # после сна ПК питомец не должен «прожить» всё пропущенное время
 MIN_EDGE = 120  # короче этого край окна не годится для прогулки
+SCRUFF = 0.2  # на какой доле высоты картинки загривок, за который его держат
+HOLD_HALF = 0.05  # за столько секунд загривок проходит полпути до курсора
 
 
 class PetWindow(QWidget):
@@ -27,6 +30,7 @@ class PetWindow(QWidget):
     moved = Signal()
     hidden = Signal()
     shown = Signal()
+    touched = Signal(object)  # Topic: взяли, потрясли, уронили, погладили, разбудили
 
     def __init__(self, pet, look=Look(), play=None):
         """play — CursorPlay, если лисёнок умеет ловить курсор."""
@@ -56,6 +60,9 @@ class PetWindow(QWidget):
         self._state_time = 0.0
         self._last_tick = time.monotonic()
         self._press = None  # курсор и питомец в момент нажатия
+        self._hold = None  # где лапы относительно курсора, пока его держат
+        self._stroking, self._shaking = stroking(), shaking()
+        self.setMouseTracking(True)  # Windows сообщает о курсоре, только когда он над лисёнком
         self._busy_at_grab = set()
 
         self._timer = QTimer(self, singleShot=True)
@@ -181,21 +188,28 @@ class PetWindow(QWidget):
         self._last_tick = now
         if self.pet.state is State.CATCH:
             self.pet.aim(desktop.cursor_position()[0], self._gap())
+        pulling = self.pet.motion is Motion.DRAG and self._hold is not None and self._pull(dt)
+        flying = self.pet.state is State.FLY
         self.pet.update(dt)
+        landed = flying and self.pet.motion is Motion.GROUND
         self._state_time += dt
         if self.pet.state is not self._state:
             self._state, self._state_time = self.pet.state, 0.0
 
         animation = self._animations()[self.pet.state.value]
         elapsed_ms = int(self._state_time * 1000)
-        shown = (self.pet.state, elapsed_ms // animation.frame_ms, self.pet.facing)
+        index = elapsed_ms // animation.frame_ms
+        shown = (self.pet.state, index, self.pet.facing, self.pet.pose)
         if shown != self._drawn:
             self._drawn = shown
             self.update()
         self._place()
         # Стоя на месте, просыпаемся только к следующему кадру.
-        wait = MOVE_MS if self.pet.moving else animation.frame_ms - elapsed_ms % animation.frame_ms
+        moving = pulling or self.pet.moving
+        wait = MOVE_MS if moving else animation.frame_ms - elapsed_ms % animation.frame_ms
         self._timer.start(max(wait, 15))
+        if landed:
+            self.touched.emit(Topic.LANDED)
 
     def _place(self):
         hwnd = int(self.winId())
@@ -209,9 +223,9 @@ class PetWindow(QWidget):
     def paintEvent(self, event):
         if self._drawn is None:
             return
-        state, index, facing = self._drawn
+        state, index, facing, pose = self._drawn
         painter = QPainter(self)
-        painter.drawPixmap(0, 0, self._animations()[state.value].frame(index, facing))
+        painter.drawPixmap(0, 0, self._animations()[state.value].frame(index, facing, pose))
 
     # --- игра с курсором --------------------------------------------------
 
@@ -235,6 +249,8 @@ class PetWindow(QWidget):
 
     def mouseMoveEvent(self, event):
         if self._press is None:
+            if event.buttons() == Qt.MouseButton.NoButton:
+                self._feel_stroke()
             return
         (start_x, start_y), (pet_x, pet_y) = self._press
         x, y = desktop.cursor_position()
@@ -243,24 +259,64 @@ class PetWindow(QWidget):
             if abs(dx) + abs(dy) < QApplication.startDragDistance():
                 return
             self._busy_at_grab = {m.key for m in self._view.busy}
+            self._hold = pet_x - start_x, pet_y - start_y
+            self._shaking.reset()
             self.pet.grab()
-        self.pet.drag_to(pet_x + dx, pet_y + dy)
+            self._last_tick = time.monotonic()
+            self._timer.start(MOVE_MS)
+            self.touched.emit(Topic.HELD)
+        self.pet.drag_to(x + self._hold[0], y + self._hold[1])
         self._place()
+        if self._shaking.move(time.monotonic(), (x, y), self._size()) and self.pet.shake():
+            self.touched.emit(Topic.SHAKEN)
+        if self._timer.remainingTime() > MOVE_MS:  # висел неподвижно, а теперь качнётся
+            self._last_tick = time.monotonic()
+            self._timer.start(MOVE_MS)
+
+    def _size(self):
+        return desktop.window_rect(int(self.winId())).height
+
+    def _pull(self, dt):
+        """Плавно подтягивает загривок к курсору. False, когда уже подтянул."""
+        across, down = self._hold
+        target = self._size() * (1 - SCRUFF)
+        left = 0.5 ** (dt / HOLD_HALF)
+        across, down = across * left, target + (down - target) * left
+        close = abs(across) < 1 and abs(down - target) < 1
+        self._hold = (0, target) if close else (across, down)
+        x, y = desktop.cursor_position()
+        self.pet.drag_to(x + self._hold[0], y + self._hold[1])
+        return not close
+
+    def _feel_stroke(self):
+        now = time.monotonic()
+        if not self._stroking.move(now, desktop.cursor_position(), self._size()):
+            return
+        state = self.pet.stroke()
+        if state is None:
+            return
+        self._last_tick = now
+        self._tick()
+        self.touched.emit(Topic.PETTED if state is State.PETTED else Topic.WOKEN)
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton or self._press is None:
             return
         self._press = None
+        self._stroking.reset()
+        woken = False
         if self.pet.motion is Motion.DRAG:
             self._busy_at_grab = set()
-            self.pet.release()
+            self.pet.release(self._size())
             self._drop()
         else:
-            self.pet.cheer()
+            woken = self.pet.poke()
             self.clicked.emit()
         if self.isVisible():
             self._last_tick = time.monotonic()
             self._tick()
+        if woken:
+            self.touched.emit(Topic.WOKEN)
 
     def _drop(self):
         """Отпустили: на занятом мониторе не остаётся, у края занятого не выглядывает на него."""
@@ -274,4 +330,6 @@ class PetWindow(QWidget):
 
     def _cancel_drag(self):
         self._press = None
-        self.pet.release()
+        self._stroking.reset()
+        if self.pet.motion is Motion.DRAG:
+            self.pet.release(self._size())

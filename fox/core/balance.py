@@ -1,7 +1,7 @@
 """Числа баланса из config/balance.toml."""
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from fox.core.categories import Category
@@ -96,7 +96,7 @@ def load_balance(path=BALANCE_PATH):
             },
             breaks=BreakRule(**{k: _number(v) for k, v in data["breaks"].items()}),
             focus=FocusRule(**{k: _number(v) for k, v in data["focus"].items()}),
-            character=CharacterRule(**{k: _number(v) for k, v in data["character"].items()}),
+            character=_character(data["character"]),
             hero_levels=_curve(data["levels"]["hero"]),
             skill_levels=_curve(data["levels"]["skill"]),
             quests=tuple(_quest(item) for item in data["quests"]),
@@ -175,6 +175,20 @@ def _achievement(data):
         goal=goal,
         coins=_number(data["coins"]),
     )
+
+
+def _character(data):
+    needed = {field.name for field in fields(CharacterRule)}
+    if missing := sorted(needed - set(data)):  # например, вернули файл из прошлой версии
+        raise ValueError(f"в разделе character не хватает: {', '.join(missing)}")
+    return CharacterRule(**{name: _numbers(value) for name, value in data.items()})
+
+
+def _numbers(value):
+    """Число или набор чисел: { rare = 45, usual = 20, often = 8 }."""
+    if isinstance(value, dict):
+        return {name: _number(item) for name, item in value.items()}
+    return _number(value)
 
 
 def _number(value):

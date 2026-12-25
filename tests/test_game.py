@@ -94,7 +94,7 @@ def test_clothes_change_the_picture_and_house_only_in_sleep(qt):
         return one[state].right[0].toImage() == other[state].right[0].toImage()
 
     assert not any(same(plain, dressed, state) for state in plain)
-    assert [state for state in plain if not same(plain, housed, state)] == ["sleep"]
+    assert [state for state in plain if not same(plain, housed, state)] == ["sleep", "grumble"]
 
 
 # --- служба и база ----------------------------------------------------------
