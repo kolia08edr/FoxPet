@@ -1,0 +1,58 @@
+"""Значок в трее и его меню."""
+
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+
+from fox.core.text import format_clock
+from fox.ui.sprites import load_animations
+
+
+class Tray(QSystemTrayIcon):
+    open_requested = Signal()
+    focus_toggled = Signal()
+    pause_toggled = Signal(bool)
+    hide_toggled = Signal(bool)
+    update_requested = Signal()
+    quit_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(QIcon(load_animations(64)["stand"].right[0]), parent)
+        self.menu = QMenu()
+        self.open_action = self.menu.addAction("Открыть окно")
+        self.open_action.triggered.connect(lambda: self.open_requested.emit())
+        self.focus_action = self.menu.addAction("Начать фокус-сессию")
+        self.focus_action.triggered.connect(lambda: self.focus_toggled.emit())
+        self.pause_action = self.menu.addAction("Пауза учёта")
+        self.pause_action.setCheckable(True)
+        self.pause_action.toggled.connect(self.pause_toggled)
+        self.hide_action = self.menu.addAction("Скрыть питомца")
+        self.hide_action.setCheckable(True)
+        self.hide_action.toggled.connect(self.hide_toggled)
+        self.menu.addSeparator()
+        self.update_action = self.menu.addAction("Обновление…")
+        self.update_action.triggered.connect(lambda: self.update_requested.emit())
+        self.quit_action = self.menu.addAction("Выход")
+        self.quit_action.triggered.connect(lambda: self.quit_requested.emit())
+        self.setContextMenu(self.menu)
+        self._focus_tip = ""
+        self.show_paused(False)
+
+    def show_paused(self, paused):
+        self.pause_action.setChecked(paused)
+        self._refresh_tip()
+
+    def show_focus(self, focus):
+        left = format_clock(focus.seconds_left)
+        self.focus_action.setText(
+            f"Остановить сессию (осталось {left})" if focus.active
+            else f"Начать фокус-сессию ({left})"
+        )
+        self.focus_action.setEnabled(focus.active or focus.can_start)
+        stands = ", таймер стоит" if focus.waiting else ""
+        self._focus_tip = f" — до перерыва {left}{stands}" if focus.active else ""
+        self._refresh_tip()
+
+    def _refresh_tip(self):
+        paused = " — учёт на паузе" if self.pause_action.isChecked() else ""
+        self.setToolTip(f"Лисёнок{self._focus_tip}{paused}")

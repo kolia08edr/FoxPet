@@ -1,0 +1,23 @@
+[project]
+name = "fox-pet"
+version = "1.0.0"
+description = "Лисёнок на рабочем столе, который растёт от реальных дел"
+requires-python = "==3.12.*"
+dependencies = [
+    "PySide6",
+    "pywin32",
+    "psutil",
+]
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.22.3",
+    "pytest",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

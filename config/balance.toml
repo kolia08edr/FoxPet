@@ -1,0 +1,408 @@
+# Числа баланса. Изменения вступают в силу после перезапуска лисёнка.
+# Уже полученный опыт при этом не пересчитывается.
+
+# Сколько опыта даёт час в каждой категории и какой навык растёт.
+# Навыки: intellect (интеллект), creativity (творчество), order (порядок), health (здоровье).
+# Категории, которых здесь нет (отдых, игры, прочее), опыта не дают и ничего не отнимают.
+[experience.study]
+skill = "intellect"
+per_hour = 60
+
+[experience.creative]
+skill = "creativity"
+per_hour = 60
+
+[experience.order]
+skill = "order"
+per_hour = 60
+
+# Временное правило: здоровье растёт за перерывы.
+# Перерыв засчитывается, когда вы вернулись за ПК.
+[breaks]
+experience = 15
+after_work_minutes = 25  # сколько нужно до этого поработать за ПК
+min_minutes = 5
+max_minutes = 60         # дольше — это уже не перерыв, а конец работы
+
+# Фокус-сессия: таймер, во время которого лисёнок учится рядом.
+# Таймер стоит, пока вас нет за ПК, ПК спит, открыта игра или учёт на паузе.
+[focus]
+minutes = 25              # длительность сессии
+coins = 5                 # бонус за полную сессию; за прерванную его нет
+max_absence_minutes = 10  # если таймер простоит дольше, сессия прервётся
+counts_from_minutes = 20  # сессии короче не идут в счёт достижений (монеты за них остаются)
+
+# Характер лисёнка. Часы — от 0 до 24, промежуток может переходить через полночь.
+[character]
+morning_from = 5   # утром лисёнок один раз потягивается, когда вы пришли
+morning_to = 12
+night_from = 23    # поздней ночью он зевает и говорит об этом
+night_to = 5
+# Реплики про учёбу, игры и ночь. Выключить их совсем можно в настройках.
+remark_after_minutes = 2        # сколько нужно заниматься делом, чтобы он о нём заговорил
+remark_pause_minutes = 40       # пауза между любыми репликами
+same_topic_pause_minutes = 120  # пауза между репликами на одну тему
+quiet_minutes = 5               # сколько молчать после важных сообщений
+after_game_minutes = 10         # сколько после выхода из игры ещё можно о ней сказать
+# Игра с курсором. Сам курсор лисёнок не двигает.
+cursor_distance = 4        # как близко должен быть курсор, в размерах лисёнка
+cursor_chance = 0.05       # вероятность за каждые полсекунды, пока курсор движется рядом; 0 — не ловить
+cursor_pause_minutes = 10  # пауза между играми
+
+# Опыт до следующего уровня: first + step * (уровень - 1).
+[levels.hero]
+first = 60
+step = 30
+
+[levels.skill]
+first = 60
+step = 40
+
+# Серия дней и настроение.
+[streak]
+useful_minutes = 30  # сколько полезного времени нужно, чтобы день вошёл в серию
+sad_after_days = 3   # через сколько дней без дел лисёнок загрустит
+
+# Опыт за собственные квесты.
+[custom_quests]
+day = 10
+week = 30
+once = 20
+
+# Готовые квесты. repeat: day (каждый день) или week (каждую неделю).
+# Цель: category и minutes либо breaks (число перерывов). id не меняйте и не повторяйте.
+[[quests]]
+id = "study_day"
+title = "Учиться 1 час"
+repeat = "day"
+category = "study"
+minutes = 60
+skill = "intellect"
+experience = 20
+
+[[quests]]
+id = "creative_day"
+title = "Творить 30 минут"
+repeat = "day"
+category = "creative"
+minutes = 30
+skill = "creativity"
+experience = 15
+
+[[quests]]
+id = "order_day"
+title = "Наводить порядок 15 минут"
+repeat = "day"
+category = "order"
+minutes = 15
+skill = "order"
+experience = 10
+
+[[quests]]
+id = "breaks_day"
+title = "Сделать 2 перерыва"
+repeat = "day"
+breaks = 2
+skill = "health"
+experience = 10
+
+[[quests]]
+id = "study_week"
+title = "Учиться 5 часов"
+repeat = "week"
+category = "study"
+minutes = 300
+skill = "intellect"
+experience = 60
+
+[[quests]]
+id = "creative_week"
+title = "Творить 3 часа"
+repeat = "week"
+category = "creative"
+minutes = 180
+skill = "creativity"
+experience = 40
+
+[[quests]]
+id = "order_week"
+title = "Наводить порядок 1 час"
+repeat = "week"
+category = "order"
+minutes = 60
+skill = "order"
+experience = 20
+[coins]
+per_useful_hour = 10  # за час в категориях, которые дают опыт
+per_level = 20        # за каждый новый уровень лисёнка
+boss = 100            # за победу над боссом
+quest_day = 5
+quest_week = 20
+quest_once = 5
+
+[bosses]
+damage_per_hour = 100  # урон за час подготовки; здоровье босса = его часы * это число
+
+# С каких уровней меняется внешность. Цвет зависит от главного навыка.
+[evolution]
+second_level = 5
+third_level = 12
+
+# Достижения. kind: streak (серия дней подряд), bosses (побеждённые боссы за всё время),
+# focus (полные фокус-сессии) или breaks (перерывы, за которые начислено здоровье).
+# goal — сколько нужно, coins — награда, она выдаётся один раз. id не меняйте и не повторяйте:
+# по нему лисёнок помнит, что награда уже выдана. Все вместе дают 620 монет.
+[[achievements]]
+id = "streak_3"
+title = "Разгон"
+kind = "streak"
+goal = 3
+coins = 10
+
+[[achievements]]
+id = "streak_7"
+title = "Неделя вместе"
+kind = "streak"
+goal = 7
+coins = 20
+
+[[achievements]]
+id = "streak_14"
+title = "Две недели подряд"
+kind = "streak"
+goal = 14
+coins = 30
+
+[[achievements]]
+id = "streak_30"
+title = "Месяц без пропусков"
+kind = "streak"
+goal = 30
+coins = 50
+
+[[achievements]]
+id = "streak_100"
+title = "Сто дней дружбы"
+kind = "streak"
+goal = 100
+coins = 100
+
+[[achievements]]
+id = "bosses_1"
+title = "Первая победа"
+kind = "bosses"
+goal = 1
+coins = 20
+
+[[achievements]]
+id = "bosses_3"
+title = "Охотник на боссов"
+kind = "bosses"
+goal = 3
+coins = 30
+
+[[achievements]]
+id = "bosses_5"
+title = "Гроза боссов"
+kind = "bosses"
+goal = 5
+coins = 40
+
+[[achievements]]
+id = "bosses_10"
+title = "Легенда"
+kind = "bosses"
+goal = 10
+coins = 60
+
+[[achievements]]
+id = "focus_1"
+title = "Первый фокус"
+kind = "focus"
+goal = 1
+coins = 10
+
+[[achievements]]
+id = "focus_10"
+title = "В потоке"
+kind = "focus"
+goal = 10
+coins = 20
+
+[[achievements]]
+id = "focus_50"
+title = "Мастер фокуса"
+kind = "focus"
+goal = 50
+coins = 40
+
+[[achievements]]
+id = "focus_100"
+title = "Сто сессий"
+kind = "focus"
+goal = 100
+coins = 60
+
+[[achievements]]
+id = "breaks_5"
+title = "Передышка"
+kind = "breaks"
+goal = 5
+coins = 10
+
+[[achievements]]
+id = "breaks_25"
+title = "Умею отдыхать"
+kind = "breaks"
+goal = 25
+coins = 20
+
+[[achievements]]
+id = "breaks_100"
+title = "Бережёт силы"
+kind = "breaks"
+goal = 100
+coins = 40
+
+[[achievements]]
+id = "breaks_250"
+title = "Мастер отдыха"
+kind = "breaks"
+goal = 250
+coins = 60
+
+# Праздники: первый и последний день включительно, «день.месяц». Можно через Новый год.
+# В это время лисёнок дарит вещь с пометкой gift, а у домика идёт снег.
+[holidays]
+first_day = "20.12"
+last_day = "14.01"
+
+# Вещи. kind: hat (шапка), thing (предмет), house (домик, виден во сне).
+# Картинка лежит в assets/items/<id>.png. Редкие (rare) не продаются:
+# их дают за боссов в том порядке, в каком они записаны.
+# Подарки (gift) тоже не продаются: их дают в праздники, и они остаются навсегда.
+[[items]]
+id = "beanie"
+title = "Вязаная шапка"
+kind = "hat"
+price = 40
+
+[[items]]
+id = "scarf"
+title = "Шарф"
+kind = "thing"
+price = 40
+
+[[items]]
+id = "bow_tie"
+title = "Бабочка"
+kind = "thing"
+price = 50
+
+[[items]]
+id = "party_hat"
+title = "Праздничный колпак"
+kind = "hat"
+price = 60
+
+[[items]]
+id = "glasses"
+title = "Очки"
+kind = "thing"
+price = 80
+
+[[items]]
+id = "tent"
+title = "Палатка"
+kind = "house"
+price = 100
+
+[[items]]
+id = "top_hat"
+title = "Цилиндр"
+kind = "hat"
+price = 120
+
+[[items]]
+id = "cabin"
+title = "Деревянный домик"
+kind = "house"
+price = 250
+
+[[items]]
+id = "bandana"
+title = "Бандана"
+kind = "thing"
+price = 35
+
+[[items]]
+id = "wreath"
+title = "Цветочный венок"
+kind = "hat"
+price = 45
+
+[[items]]
+id = "bell"
+title = "Колокольчик"
+kind = "thing"
+price = 70
+
+[[items]]
+id = "headphones"
+title = "Наушники"
+kind = "hat"
+price = 90
+
+[[items]]
+id = "star"
+title = "Звёздный кулон"
+kind = "thing"
+price = 140
+
+[[items]]
+id = "captain_hat"
+title = "Капитанская фуражка"
+kind = "hat"
+price = 160
+
+[[items]]
+id = "igloo"
+title = "Иглу"
+kind = "house"
+price = 180
+
+[[items]]
+id = "mushroom"
+title = "Грибной домик"
+kind = "house"
+price = 350
+
+[[items]]
+id = "santa_hat"
+title = "Новогодняя шапка"
+kind = "hat"
+gift = true
+
+[[items]]
+id = "crown"
+title = "Корона"
+kind = "hat"
+rare = true
+
+[[items]]
+id = "medal"
+title = "Медаль героя"
+kind = "thing"
+rare = true
+
+[[items]]
+id = "wizard_hat"
+title = "Шляпа волшебника"
+kind = "hat"
+rare = true
+
+[[items]]
+id = "castle"
+title = "Замок"
+kind = "house"
+rare = true

@@ -1,0 +1,24 @@
+# окружение и сборка
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+release/
+.update/
+
+# личные и временные файлы
+.serena/
+.claude/
+.idea/
+.vscode/
+.env
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.tmp
+*.bak
+Thumbs.db
+desktop.ini

@@ -1,0 +1,55 @@
+"""Вещи лисёнка и его внешний вид."""
+
+from dataclasses import dataclass
+from enum import Enum
+
+
+class ItemKind(str, Enum):
+    HAT = "hat"
+    THING = "thing"
+    HOUSE = "house"
+
+
+KIND_NAMES = {
+    ItemKind.HAT: "Шапка",
+    ItemKind.THING: "Предмет",
+    ItemKind.HOUSE: "Домик",
+}
+
+
+@dataclass(frozen=True)
+class Item:
+    """Не продаются редкие вещи (дают за победу над боссом) и подарки (к праздникам)."""
+
+    id: str
+    title: str
+    kind: ItemKind
+    price: float = 0
+    rare: bool = False
+    gift: bool = False
+
+    @property
+    def for_sale(self):
+        return not self.rare and not self.gift
+
+
+@dataclass(frozen=True)
+class Look:
+    """form — папка со спрайтами формы, '' — начальный вид. Остальное — id вещей."""
+
+    form: str = ""
+    hat: str | None = None
+    thing: str | None = None
+    house: str | None = None
+    snow: bool = False  # снег на домике
+
+
+@dataclass(frozen=True)
+class Evolution:
+    second_level: int
+    third_level: int
+
+    def form(self, level, main_skill):
+        if main_skill is None or level < self.second_level:
+            return ""
+        return f"{main_skill.value}_{3 if level >= self.third_level else 2}"

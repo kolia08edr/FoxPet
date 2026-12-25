@@ -1,0 +1,212 @@
+"""Вкладка «Статистика»: время по дням, категориям и программам."""
+
+import math
+from datetime import date, timedelta
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QTableWidget,
+    QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
+)
+
+from fox.core.categories import CATEGORY_NAMES, Category
+from fox.core.text import format_duration
+
+PERIODS = (("Сегодня", 1), ("7 дней", 7), ("30 дней", 30))
+WEEKDAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+
+# (светлая тема, тёмная тема). Порядок подобран так, чтобы соседние цвета
+# различались и при дальтонизме.
+COLORS = {
+    Category.STUDY: ("#257de0", "#338ced"),
+    Category.CREATIVE: ("#f47230", "#e76624"),
+    Category.ORDER: ("#00b894", "#00a888"),
+    Category.REST: ("#f2a600", "#d28e05"),
+    Category.GAMES: ("#ee7fac", "#e24d8b"),
+    Category.OTHER: ("#008a17", "#0aac23"),
+}
+
+
+def category_color(category, palette):
+    dark = palette.color(QPalette.ColorRole.Window).lightness() < 128
+    return QColor(COLORS[category][dark])
+
+
+def axis_step(hours):
+    """Шаг сетки в часах, чтобы линий было не больше пяти."""
+    for step in (0.25, 0.5, 1, 2, 3, 6):
+        if hours <= step * 4:
+            return step
+    return 6
+
+
+def format_hours(hours):
+    return f"{round(hours * 60)} мин" if hours < 1 else f"{hours:g} ч"
+
+
+class DayChart(QWidget):
+    """Столбик на каждый день, внутри — категории."""
+
+    LEFT, RIGHT, BOTTOM, TOP, GAP = 48, 16, 24, 8, 2
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(200)
+        self.setMouseTracking(True)
+        self.days = []  # [(день, {категория: секунды})]
+
+    def show_days(self, days):
+        self.days = days
+        self.update()
+
+    def _slot_width(self):
+        return (self.width() - self.LEFT - self.RIGHT) / max(len(self.days), 1)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        height = self.height() - self.TOP - self.BOTTOM
+        longest = max((sum(t.values()) for _, t in self.days), default=0) / 3600
+        step = axis_step(longest)
+        top = max(math.ceil(longest / step), 1) * step
+
+        text = self.palette().color(QPalette.ColorRole.PlaceholderText)
+        grid = QColor(text)
+        grid.setAlpha(50)
+        for index in range(round(top / step) + 1):
+            y = self.TOP + height * (1 - index * step / top)
+            painter.setPen(grid)
+            painter.drawLine(self.LEFT, round(y), self.width() - self.RIGHT, round(y))
+            painter.setPen(text)
+            painter.drawText(
+                QRectF(0, y - 10, self.LEFT - 8, 20),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                format_hours(index * step) if index else "0",
+            )
+
+        slot = self._slot_width()
+        bar = min(slot * 0.6, 40)
+        label_every = 1 if len(self.days) <= 7 else 5
+        for index, (day, totals) in enumerate(self.days):
+            x = self.LEFT + slot * index + (slot - bar) / 2
+            self._draw_bar(painter, x, bar, height / (top * 3600), totals)
+            if (len(self.days) - 1 - index) % label_every == 0:
+                label = f"{day:%d.%m}"
+                if len(self.days) <= 7:
+                    label = f"{WEEKDAYS[day.weekday()]} {label}"
+                painter.setPen(text)
+                painter.drawText(
+                    QRectF(x + bar / 2 - 40, self.height() - self.BOTTOM + 4, 80, 20),
+                    Qt.AlignmentFlag.AlignHCenter, label,
+                )
+
+    def _draw_bar(self, painter, x, width, scale, totals):
+        parts = [(c, totals[c] * scale) for c in Category if totals.get(c, 0) > 0]
+        y = self.height() - self.BOTTOM
+        painter.setPen(Qt.PenStyle.NoPen)
+        for index, (category, size) in enumerate(parts):
+            painter.setBrush(category_color(category, self.palette()))
+            last = index == len(parts) - 1
+            # Между частями — просвет; сверху столбик скруглён.
+            rect = QRectF(x, y - size, width, max(size - (0 if index == 0 else self.GAP), 1))
+            path = QPainterPath()
+            radius = min(4, rect.height(), width / 2) if last else 0
+            path.addRoundedRect(rect, radius, radius)
+            if radius:
+                path.addRect(rect.adjusted(0, radius, 0, 0))
+            path.setFillRule(Qt.FillRule.WindingFill)
+            painter.drawPath(path)
+            y -= size
+
+    def tooltip_at(self, x):
+        index = int((x - self.LEFT) // self._slot_width())
+        if x < self.LEFT or not 0 <= index < len(self.days):
+            return ""
+        day, totals = self.days[index]
+        lines = [f"{WEEKDAYS[day.weekday()]} {day:%d.%m.%Y}: {format_duration(sum(totals.values()))}"]
+        lines += [
+            f"{CATEGORY_NAMES[c]}: {format_duration(totals[c])}"
+            for c in Category if totals.get(c, 0) > 0
+        ]
+        return "\n".join(lines)
+
+    def mouseMoveEvent(self, event):
+        QToolTip.showText(event.globalPosition().toPoint(), self.tooltip_at(event.position().x()), self)
+
+
+class StatisticsTab(QWidget):
+    def __init__(self, service):
+        super().__init__()
+        self._service = service
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.period_box = QComboBox()
+        for name, days in PERIODS:
+            self.period_box.addItem(name, days)
+        self.period_box.currentIndexChanged.connect(self.refresh)
+        self.total_label = QLabel()
+        row.addWidget(self.period_box)
+        row.addSpacing(12)
+        row.addWidget(self.total_label)
+        row.addStretch()
+        layout.addLayout(row)
+
+        self.chart = DayChart()
+        layout.addWidget(self.chart, stretch=1)
+        tables = QHBoxLayout()
+        self.category_table = self._table("Категория")
+        self.program_table = self._table("Программа")
+        tables.addWidget(self.category_table)
+        tables.addWidget(self.program_table)
+        layout.addLayout(tables, stretch=1)
+        service.observed.connect(self.refresh)
+
+    @staticmethod
+    def _table(title):
+        table = QTableWidget(0, 2)
+        table.setHorizontalHeaderLabels([title, "Время"])
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        table.verticalHeader().hide()
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        table.setShowGrid(False)
+        return table
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+
+    def refresh(self, *_):
+        if not self.isVisible():
+            return
+        count = self.period_box.currentData()
+        today = date.today()
+        first = today - timedelta(days=count - 1)
+        by_day, programs = self._service.statistics(first, today)
+
+        self.chart.setVisible(count > 1)
+        self.chart.show_days(
+            [(day, by_day.get(day, {})) for day in (first + timedelta(days=i) for i in range(count))]
+        )
+        totals = {c: sum(t.get(c, 0) for t in by_day.values()) for c in Category}
+        self.total_label.setText(f"Всего активного времени: {format_duration(sum(totals.values()))}")
+        self._fill(self.category_table, [
+            (CATEGORY_NAMES[c], totals[c], category_color(c, self.palette())) for c in Category
+        ])
+        self._fill(self.program_table, [(name, seconds, None) for name, seconds in programs])
+
+    @staticmethod
+    def _fill(table, rows):
+        table.setRowCount(len(rows))
+        for index, (name, seconds, color) in enumerate(rows):
+            item = QTableWidgetItem(name)
+            if color:
+                swatch = QPixmap(12, 12)
+                swatch.fill(color)
+                item.setIcon(QIcon(swatch))
+            table.setItem(index, 0, item)
+            time = QTableWidgetItem(format_duration(seconds))
+            time.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            table.setItem(index, 1, time)
