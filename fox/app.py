@@ -4,29 +4,33 @@ import argparse
 import hashlib
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from fox.activity_service import ActivityService
 from fox.character_service import CharacterService, collect_facts
 from fox.core.balance import load_balance
 from fox.core.boredom import Boredom
-from fox.core.character import CursorPlay, Topic
+from fox.core.character import CursorPlay, Topic, in_hours
 from fox.core.pet import Pet, State
-from fox.core.phrases import PhraseError, load_phrases
+from fox.core.phrases import PhraseError, check_species, load_phrases
+from fox.core.sleep import Naps
+from fox.core.species import SpeciesError, load_species
 from fox.core.text import format_coins
 from fox.focus_service import FocusService
 from fox.game_service import GameService
 from fox.quest_service import QuestService
 from fox.reminder_service import ReminderService
 from fox.reward_service import RewardService
-from fox.storage.database import Database
+from fox.storage.database import Database, is_new
 from fox.system import desktop, sound
 from fox.system.github import GitHubReleases
 from fox.ui.bubble import Bubble
 from fox.ui.main_window import MainWindow
 from fox.ui.pet_window import PetWindow
+from fox.ui.species_cards import ChoiceWindow
 from fox.ui.sprites import load_item
 from fox.ui.tray import Tray
 from fox.ui.update_window import UpdateWindow
@@ -41,7 +45,7 @@ def default_data_dir():
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(description="Лисёнок на рабочем столе")
+    parser = argparse.ArgumentParser(description="Питомец на рабочем столе")
     parser.add_argument(
         "--state", choices=[s.value for s in State],
         help="для проверки анимаций: закрепить одно состояние",
@@ -69,23 +73,32 @@ def start_position():
 
 
 class FoxApp:
-    def __init__(self, qt, data_dir, balance, phrases, state=None, arguments=()):
-        self.database = Database(data_dir / "fox.db")
+    def __init__(self, qt, data_dir, balance, kinds, phrases, state=None, arguments=(), species=None):
+        """phrases — {id вида: Phrases}, species — id питомца для новой базы."""
+        self.database = Database(data_dir / "fox.db", species)
         self.service = ActivityService(self.database, balance)
         self.quests = QuestService(self.service, self.database, balance)
-        self.game = GameService(self.service, self.quests, self.database, balance)
+        self.game = GameService(
+            self.service, self.quests, self.database, balance, kinds=kinds,
+        )
         self.focus = FocusService(self.service, self.game, balance.focus)
         # До окна питомца: подаренная шапка должна быть видна сразу.
         self.rewards = RewardService(
             self.service, self.quests, self.game, self.focus, self.database, balance,
             can_show=lambda: self.pet_window.can_tell(),
         )
-        self.pet = Pet(*start_position())
+        character = balance.character
+        self.naps = Naps(
+            balance.sleep,
+            night=lambda: in_hours(datetime.now(), character.night_from, character.night_to),
+        )
+        self.boredom = Boredom(balance.boredom)
+        self.pet = Pet(*start_position(), naps=self.naps)
         self.pet_window = PetWindow(
-            self.pet, self.game.look, CursorPlay(balance.character), Boredom(balance.boredom),
+            self.pet, self.game.look, CursorPlay(balance.character), self.boredom,
             balance.boredom.bell_pause_seconds,
         )
-        self.tray = Tray()
+        self.tray = Tray(self.game.species)
         self.bubble = Bubble(self.pet_window)
         self.reminders = ReminderService(
             self.service, self.quests, self.database,
@@ -93,7 +106,8 @@ class FoxApp:
             focus=self.focus,
         )
         self.character = CharacterService(
-            self.service, self.focus, self.reminders, self.database, balance.character, phrases,
+            self.service, self.focus, self.reminders, self.database, balance.character,
+            phrases[self.game.species.id],
             can_act=lambda: not self.pet_window.fullscreen_now() and self.pet_window.isVisible(),
             stretch=self.pet.stretch,
             facts=lambda: collect_facts(self.service, self.quests, self.game, balance.character),
@@ -109,6 +123,9 @@ class FoxApp:
         self.tray.update_requested.connect(self.update_window.open)
         self.main_window.settings_tab.update_requested.connect(self.update_window.open)
 
+        self._phrases = phrases
+        self._become(self.game.species)
+        self.game.species_changed.connect(self._become)
         self._studying = False
         if state:
             self.pet.force(state)
@@ -142,12 +159,24 @@ class FoxApp:
             show(self.service.paused)
         qt.aboutToQuit.connect(self.close)
 
+    def _become(self, species):
+        """Всё, чем виды отличаются, кроме рисунков: они меняются вместе с Look."""
+        self.pet_window.calm()
+        self.pet.config = species.motion
+        self.boredom.playful, self.naps.drowsy = species.playful, species.drowsy
+        self.character.set_phrases(self._phrases[species.id])
+        self.tray.show_species(species)
+        self.main_window.setWindowTitle(species.title)
+        for window in (self.main_window, self.update_window):
+            window.setWindowIcon(self.tray.icon())
+
     def _set_studying(self, studying):
         self._studying = studying
         self._update_mood()
 
     def _update_mood(self, *_):
         """Учёба важнее грусти: если взялся за дело, лисёнок уже не один."""
+        self.pet_window.set_may_leave_book(self._studying and not self.focus.active)
         if self._studying or self.focus.active:
             self.pet.force(State.STUDY)
         else:
@@ -176,7 +205,7 @@ class FoxApp:
         self.character.quiet()
         self.pet_window.calm()
         if self.pet_window.hidden_by_user:
-            self.tray.showMessage("Лисёнок", text, self.tray.icon())
+            self.tray.showMessage(self.game.species.title, text, self.tray.icon())
         else:
             self.bubble.say(text)
         self._play(sound)
@@ -220,7 +249,7 @@ def run(argv=None):
     if instance.already_running:
         return 0
     qt = QApplication(sys.argv[:1])
-    qt.setApplicationName("Лисёнок")
+    qt.setApplicationName("FoxPet")
     qt.setStyle("Fusion")
     # Иначе в тёмной теме Qt закрашивает пустую галочку, и она похожа на включённую.
     qt.setPalette(qt.palette(), "QCheckBox")
@@ -229,17 +258,28 @@ def run(argv=None):
         balance = load_balance()
         for item in balance.items:
             load_item(item.id)  # у каждой вещи должна быть картинка
-        phrases = load_phrases()
+        kinds = load_species()
+        check_species(kinds)
+        phrases = {kind.id: load_phrases(species=kind, kinds=kinds) for kind in kinds}
     except PhraseError as error:
-        QMessageBox.critical(None, "Лисёнок", f"Ошибка в файле config/phrases.toml:\n{error}")
+        QMessageBox.critical(None, "FoxPet", f"Ошибка в файле config/phrases.toml:\n{error}")
+        return 1
+    except SpeciesError as error:
+        QMessageBox.critical(None, "FoxPet", f"Ошибка в файле config/species.toml:\n{error}")
         return 1
     except ValueError as error:
-        QMessageBox.critical(None, "Лисёнок", f"Ошибка в файле config/balance.toml:\n{error}")
+        QMessageBox.critical(None, "FoxPet", f"Ошибка в файле config/balance.toml:\n{error}")
         return 1
     arguments = []
     if args.data_dir != default_data_dir():
         arguments = ["--data-dir", str(args.data_dir.resolve())]
     state = State(args.state) if args.state else None
-    app = FoxApp(qt, args.data_dir, balance, phrases, state, arguments)
+    species = None
+    if len(kinds) > 1 and state is None and is_new(args.data_dir / "fox.db"):
+        choice = ChoiceWindow(kinds, balance.change_price)
+        if choice.exec() != QDialog.DialogCode.Accepted:
+            return 0  # ничего не создано, в следующий раз спросим снова
+        species = choice.species.id
+    app = FoxApp(qt, args.data_dir, balance, kinds, phrases, state, arguments, species)
     app.start()
     return qt.exec()

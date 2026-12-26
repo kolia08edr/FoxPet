@@ -1,4 +1,4 @@
-"""Вещи лисёнка и его внешний вид."""
+"""Вещи питомца и его внешний вид."""
 
 from dataclasses import dataclass
 from enum import Enum
@@ -34,6 +34,15 @@ class Item:
 
 
 @dataclass(frozen=True)
+class Body:
+    """Чей это вид: папка рисунков в assets и сдвиг вещей относительно лисьей головы."""
+
+    sprites: str = "sprites"
+    hat_shift: tuple = (0, 0)
+    thing_shift: tuple = (0, 0)
+
+
+@dataclass(frozen=True)
 class Look:
     """form — папка со спрайтами формы, '' — начальный вид. Остальное — id вещей."""
 
@@ -42,6 +51,7 @@ class Look:
     thing: str | None = None
     house: str | None = None
     snow: bool = False  # снег на домике
+    body: Body = Body()
 
 
 @dataclass(frozen=True)

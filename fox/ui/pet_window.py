@@ -49,7 +49,7 @@ class PetWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFixedSize(PET_SIZE, PET_SIZE)
-        self.setWindowTitle("Лисёнок")
+        self.setWindowTitle("FoxPet")
 
         self.pet = pet
         self._play = play
@@ -57,6 +57,7 @@ class PetWindow(QWidget):
         self._bell_pause = bell_pause
         self._next_jingle = 0.0
         self._paused = False
+        self._may_leave_book = False
         self.hidden_by_user = False
         self.hidden_by_fullscreen = False  # на его мониторе полный экран
         self._screens = ScreenWatch()
@@ -117,6 +118,10 @@ class PetWindow(QWidget):
         if paused:
             self.calm()
 
+    def set_may_leave_book(self, allowed):
+        """Обычная учёба: изредка можно отвлечься от книги. В фокус-сессии нельзя."""
+        self._may_leave_book = allowed
+
     def calm(self):
         """Прерывает игру или занятие от скуки сразу, не дожидаясь следующего кадра."""
         if self.pet.calm() and self.isVisible():
@@ -138,7 +143,8 @@ class PetWindow(QWidget):
         self._view = view = self._screens.update(
             desktop.monitors(), desktop.windows(), self.pet.x, self.pet.y, time.monotonic(),
         )
-        if view.busy:
+        # На свободном мониторе он занят своим и во время игры, только курсор ей не мешает.
+        if view.action is not Action.STAY or (view.busy and self.pet.state is State.CATCH):
             self.pet.calm()
         started = view.home in view.busy and view.home.key not in self._busy_at_grab
         if self.pet.motion is Motion.DRAG and not started:
@@ -274,11 +280,13 @@ class PetWindow(QWidget):
         if self._boredom is None or self._press is not None:
             return
         seconds = time.monotonic()
-        if self._paused or self._view.busy:
+        if self._paused:
             self._boredom.postpone(seconds)
             return
         half = self._size() / 2
-        state = self._boredom.pick(seconds, self.pet, half, self._look.hat == HEADPHONES)
+        state = self._boredom.pick(
+            seconds, self.pet, half, self._look.hat == HEADPHONES, self._may_leave_book
+        )
         if state and self.pet.amuse(state, half):
             self._last_tick = seconds  # чтобы рисунки и время занятия шли вровень
 

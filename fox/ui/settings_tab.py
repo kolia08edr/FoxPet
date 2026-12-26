@@ -154,7 +154,7 @@ class SettingsTab(QScrollArea):
         self.sound_box = QCheckBox("Звуки")
         self.sound_box.setChecked(preferences.sounds)
         layout.addWidget(self.sound_box)
-        self.remarks_box = QCheckBox("Реплики лисёнка")
+        self.remarks_box = QCheckBox("Реплики питомца")
         self.remarks_box.setChecked(preferences.remarks)
         self.frequency_box = _QuietComboBox()
         for value, name in FREQUENCY_NAMES.items():
@@ -205,7 +205,7 @@ class SettingsTab(QScrollArea):
         try:
             autostart.set_enabled(enabled)
         except OSError as error:
-            QMessageBox.warning(self, "Лисёнок", f"Windows не дала изменить автозапуск:\n{error}")
+            QMessageBox.warning(self, "FoxPet", f"Windows не дала изменить автозапуск:\n{error}")
             self.autostart_box.blockSignals(True)
             self.autostart_box.setChecked(not enabled)
             self.autostart_box.blockSignals(False)

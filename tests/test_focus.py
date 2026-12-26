@@ -16,6 +16,7 @@ from fox.core.categories import Category, Rule
 from fox.core.focus import FocusRule, FocusSession, FocusStatus
 from fox.core.reminders import BreakReminder, Preferences, focus_text
 from fox.core.skills import Skill
+from fox.core.species import load_species
 from fox.core.text import format_clock
 from fox.core.tracker import Sample
 from fox.focus_service import FocusService
@@ -274,7 +275,7 @@ def test_usual_reminder_returns_after_stop(world):
 
 
 def test_box_and_tray_show_the_same(world):
-    box, tray = FocusBox(world.focus), Tray()
+    box, tray = FocusBox(world.focus), Tray(load_species()[0])
     world.focus.changed.connect(lambda: tray.show_focus(world.focus))
     tray.focus_toggled.connect(world.focus.toggle)
     tray.show_focus(world.focus)

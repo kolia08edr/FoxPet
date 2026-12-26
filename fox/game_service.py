@@ -1,23 +1,28 @@
-"""Монеты, вещи, боссы и внешний вид лисёнка."""
+"""Монеты, вещи, боссы, вид питомца и его внешность."""
 
 from datetime import date
 
 from PySide6.QtCore import QObject, Signal
 
 from fox.core.items import ItemKind, Look
+from fox.core.species import find_species, load_species
 
 
 class GameService(QObject):
     changed = Signal()  # монеты, вещи или боссы
     look_changed = Signal(object)  # Look
+    species_changed = Signal(object)  # Species
 
-    def __init__(self, activity, quests, database, balance, today=date.today, parent=None):
+    def __init__(self, activity, quests, database, balance, today=date.today, kinds=None, parent=None):
         super().__init__(parent)
         self._activity = activity
         self._db = database
         self._balance = balance
         self._today = today
         self.items = balance.items
+        self.kinds = kinds or load_species()
+        self.species = find_species(self.kinds, database.species())
+        self.change_price = balance.change_price
         self.look = self._current_look()
         activity.progressed.connect(self.refresh)
         quests.completed.connect(self.refresh)
@@ -35,7 +40,8 @@ class GameService(QObject):
         owned = self._db.inventory()
         worn = {item.kind.value: item.id for item in self.items if owned.get(item.id)}
         snow = ItemKind.HOUSE.value in worn and self._today() in self._balance.holidays
-        return Look(form, **{kind.value: worn.get(kind.value) for kind in ItemKind}, snow=snow)
+        return Look(form, **{kind.value: worn.get(kind.value) for kind in ItemKind}, snow=snow,
+                    body=self.species.body)
 
     # --- вещи -------------------------------------------------------------
 
@@ -58,6 +64,17 @@ class GameService(QObject):
         """Надевает вещь вместо другой того же вида или снимает её."""
         self._db.equip(item, not self._db.inventory()[item.id])
         self.refresh()
+
+    # --- питомец ----------------------------------------------------------
+
+    def change_species(self, species):
+        """False, если монет не хватило или такой питомец уже есть. Прогресс сохраняется."""
+        if not self._db.change_species(species.id, self.change_price):
+            return False
+        self.species = species
+        self.species_changed.emit(species)
+        self.refresh()
+        return True
 
     # --- боссы ------------------------------------------------------------
 

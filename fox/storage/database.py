@@ -14,6 +14,7 @@ from fox.core.categories import (
 )
 from fox.core.quests import Repeat, Streak, period_key
 from fox.core.reminders import Preferences
+from fox.core.species import FIRST
 
 # Каждый элемент переводит базу на следующую версию (PRAGMA user_version).
 MIGRATIONS = [
@@ -84,14 +85,21 @@ MIGRATIONS = [
 NEW_RULES = 6  # с этой версией базы они добавляются, и только один раз
 
 
+def is_new(path):
+    """Базы ещё нет, то есть программу запускают впервые."""
+    path = Path(path)
+    return not path.exists() or not path.stat().st_size
+
+
 class Database:
-    def __init__(self, path):
+    def __init__(self, path, species=None):
+        """species — id питомца для новой базы. На готовую базу не влияет."""
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         # isolation_level=None: транзакциями управляем сами, через _transaction.
         self._db = sqlite3.connect(path, isolation_level=None)
         self._db.execute("PRAGMA secure_delete = ON")  # удалённое затирается нулями
-        self._migrate()
+        self._migrate(species)
 
     def close(self):
         self._db.close()
@@ -106,10 +114,12 @@ class Database:
             raise
         self._db.execute("COMMIT")
 
-    def _migrate(self):
+    def _migrate(self, species):
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         for number, script in enumerate(MIGRATIONS[version:], version + 1):
             self._db.executescript(f"BEGIN; {script}")
+            if number == 1 and species:  # вместе с базой, чтобы выбор не потерялся
+                self._save_setting("species", species)
             if number == NEW_RULES and version:
                 self._append_rules(missing_rules(self.rules()))
             self._db.execute(f"PRAGMA user_version = {number}")
@@ -241,6 +251,21 @@ class Database:
             self._db.execute(
                 "UPDATE inventory SET equipped = ? WHERE item = ?", (int(equipped), item.id)
             )
+
+    # --- питомец ----------------------------------------------------------
+
+    def species(self):
+        """id вида. В базах прежних версий его нет: там всегда лиса."""
+        return self._setting("species", FIRST)
+
+    def change_species(self, species, price):
+        """Меняет питомца и списывает монеты. False, если такой уже есть или монет не хватает."""
+        with self._transaction():
+            if species == self.species() or self.coins() < price:
+                return False
+            self.add_coins(-price)
+            self._save_setting("species", species)
+        return True
 
     # --- боссы ------------------------------------------------------------
 

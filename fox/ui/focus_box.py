@@ -6,11 +6,11 @@ from fox.core.focus import FocusStatus
 from fox.core.text import format_clock, format_coins
 
 
-def focus_hint(focus):
+def focus_hint(focus, who="Питомец"):
     if focus.waiting:
         return "Таймер стоит: вас нет за ПК, открыта игра или учёт на паузе."
     if focus.active:
-        return "Лисёнок учится вместе с вами."
+        return f"{who} учится вместе с вами."
     if not focus.can_start:
         return "Учёт на паузе. Снимите паузу, чтобы начать."
     if focus.last_status is FocusStatus.DONE:
@@ -21,9 +21,11 @@ def focus_hint(focus):
 
 
 class FocusBox(QGroupBox):
-    def __init__(self, focus):
+    def __init__(self, focus, who=lambda: "Питомец"):
+        """who() — как сейчас называть питомца."""
         super().__init__("Фокус-сессия")
         self._focus = focus
+        self._who = who
         row = QHBoxLayout(self)
         self.time_label = QLabel()
         font = self.time_label.font()
@@ -42,6 +44,6 @@ class FocusBox(QGroupBox):
 
     def refresh(self):
         self.time_label.setText(format_clock(self._focus.seconds_left))
-        self.hint_label.setText(focus_hint(self._focus))
+        self.hint_label.setText(focus_hint(self._focus, self._who()))
         self.button.setText("Остановить" if self._focus.active else "Начать")
         self.button.setEnabled(self._focus.active or self._focus.can_start)

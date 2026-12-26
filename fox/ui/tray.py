@@ -5,7 +5,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from fox.core.text import format_clock
-from fox.ui.sprites import load_animations
+from fox.ui.sprites import portrait
 
 
 class Tray(QSystemTrayIcon):
@@ -16,8 +16,8 @@ class Tray(QSystemTrayIcon):
     update_requested = Signal()
     quit_requested = Signal()
 
-    def __init__(self, parent=None):
-        super().__init__(QIcon(load_animations(64)["stand"].right[0]), parent)
+    def __init__(self, species, parent=None):
+        super().__init__(parent)
         self.menu = QMenu()
         self.open_action = self.menu.addAction("Открыть окно")
         self.open_action.triggered.connect(lambda: self.open_requested.emit())
@@ -36,7 +36,12 @@ class Tray(QSystemTrayIcon):
         self.quit_action.triggered.connect(lambda: self.quit_requested.emit())
         self.setContextMenu(self.menu)
         self._focus_tip = ""
-        self.show_paused(False)
+        self.show_species(species)
+
+    def show_species(self, species):
+        self._title = species.title
+        self.setIcon(QIcon(portrait(species.body, 64)))
+        self._refresh_tip()
 
     def show_paused(self, paused):
         self.pause_action.setChecked(paused)
@@ -55,4 +60,4 @@ class Tray(QSystemTrayIcon):
 
     def _refresh_tip(self):
         paused = " — учёт на паузе" if self.pause_action.isChecked() else ""
-        self.setToolTip(f"Лисёнок{self._focus_tip}{paused}")
+        self.setToolTip(f"{self._title}{self._focus_tip}{paused}")

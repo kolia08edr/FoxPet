@@ -1,4 +1,4 @@
-"""Вкладка «Герой»: лисёнок, общий уровень и навыки."""
+"""Вкладка «Герой»: питомец, общий уровень и навыки."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -61,7 +61,8 @@ class HeroTab(QWidget):
         top.addLayout(summary, stretch=1)
         layout.addLayout(top)
 
-        self.focus_box = FocusBox(focus)
+        self.focus_box = FocusBox(focus, lambda: game.species.title)
+        game.species_changed.connect(lambda _: self.focus_box.refresh())
         layout.addWidget(self.focus_box)
 
         box = QGroupBox("Навыки")

@@ -148,6 +148,10 @@ class Remarks:
         self._touch_after = datetime.min
         self._restore(state or {})
 
+    def set_phrases(self, phrases):
+        """Питомца сменили: у нового свои фразы."""
+        self._phrases = phrases
+
     def observe(self, now, category, program="", present=None):
         """category=None — время сейчас не считается. present — за ПК ли человек."""
         if present if present is not None else category is not None:

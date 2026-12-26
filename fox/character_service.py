@@ -61,6 +61,9 @@ class CharacterService(QObject):
         self._stretch_day = database.stretch_day()
         activity.observed.connect(self.check)
 
+    def set_phrases(self, phrases):
+        self._remarks.set_phrases(phrases)
+
     def quiet(self):
         self._remarks.quiet(self._now())
 

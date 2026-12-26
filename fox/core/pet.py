@@ -5,6 +5,7 @@ import random
 from dataclasses import dataclass
 from enum import Enum
 
+from fox.core.sleep import Naps
 from fox.core.surfaces import FLOOR_ID
 
 
@@ -56,7 +57,6 @@ class PetConfig:
     step_height: float = 6.0
     stand_time: tuple = (4.0, 12.0)
     walk_time: tuple = (3.0, 9.0)
-    sleep_time: tuple = (60.0, 180.0)
     yawn_time: float = 1.7
     happy_time: float = 2.1
     stretch_time: float = 2.8
@@ -98,9 +98,10 @@ class _Jump:
 class Pet:
     """x — середина лап, y — линия, на которой они стоят."""
 
-    def __init__(self, x, y, config=None, rng=None):
+    def __init__(self, x, y, config=None, rng=None, naps=None):
         self.config = config or PetConfig()
         self.rng = rng or random.Random()
+        self.naps = naps or Naps()
         self.x = float(x)
         self.y = float(y)
         self.facing = 1
@@ -121,6 +122,9 @@ class Pet:
         self._hand_x = 0.0  # где была рука в прошлый раз
         self._since_turn = 0.0
         self._half = 0.0  # половина ширины рисунка, чтобы не копать за краем
+        self._plan = None  # занятие, ради которого он сначала отходит от края
+        self._awake = 0.0  # сколько секунд не спал
+        self._nap_luck = self.rng.random()
 
     @property
     def busy(self):
@@ -238,20 +242,53 @@ class Pet:
 
     def calm(self):
         """Перестаёт ловить курсор или бросает занятие от скуки. False, если был занят другим."""
-        if self.state is not State.CATCH and self.state not in AMUSEMENTS:
+        if self.state is not State.CATCH and self.state not in AMUSEMENTS and not self._plan:
             return False
-        self._enter(State.STAND)
+        self._enter(self.forced_state or State.STAND)
         return True
 
     def amuse(self, state, half):
-        """Начинает занятие от скуки. half — половина ширины рисунка. False, если занят."""
-        if self.motion is not Motion.GROUND or self.busy:
+        """Начинает занятие от скуки. half — половина ширины рисунка. False, если занят.
+
+        Если здесь тесно, сначала отходит от края. От книги отрывается, а потом к ней вернётся.
+        """
+        reading = self.state is State.STUDY and self.forced_state is State.STUDY
+        idle = self.state is State.STAND and not self.forced_state  # на бегу не начинает
+        if self.motion is not Motion.GROUND or not (idle or reading):
+            return False
+        target = self._spot(state, half)
+        if target is None:
             return False
         self._half = half
+        if target != self.x:
+            self._enter(State.WALK)
+            self._time_left = math.inf
+            self._plan = state
+        else:
+            self._begin(state)
+        return True
+
+    def _begin(self, state):
         if state is State.BUTTERFLY:  # бабочка улетает туда, где больше места
             self.facing = 1 if self._ahead(1) >= self._ahead(-1) else -1
         self._enter(state)
-        return True
+
+    def fits(self, state, half):
+        """Найдётся ли на этой поверхности место для занятия."""
+        return self._spot(state, half) is not None
+
+    def _spot(self, state, half):
+        """Ближайшее место для занятия: x или None, если поверхность слишком узкая."""
+        if self.platform is None:
+            return None
+        if state not in (State.DIG, State.BUTTERFLY):
+            return self.x
+        run = 2 * half if state is State.BUTTERFLY else 0  # пробежать хотя бы свой рост
+        left, right = self.platform.left + half, self.platform.right - half
+        if right - left < run:
+            return None
+        spots = min(max(self.x, left), right - run), min(max(self.x, left + run), right)
+        return min(spots, key=lambda x: abs(x - self.x))
 
     def room(self, half):
         """Сколько можно пробежать, чтобы рисунок не вышел за край. Меньше нуля — уже выходит."""
@@ -339,6 +376,7 @@ class Pet:
         self._fall_speed = 0.0
         self._high = None
         self.state = State.STAND
+        self._plan = None
 
     def _land(self, platform):
         self.motion = Motion.GROUND
@@ -429,6 +467,7 @@ class Pet:
     def _enter(self, state):
         config = self.config
         self.state = state
+        self._plan = None
         self._speed = config.walk_speed
         if state not in REACTIONS and state not in (State.HANG, State.HANG_DIZZY):
             self._sleepy = False
@@ -437,7 +476,8 @@ class Pet:
         elif state is State.WALK:
             self._time_left = self.rng.uniform(*config.walk_time)
         elif state is State.SLEEP:
-            self._time_left = self.rng.uniform(*config.sleep_time)
+            self._time_left = self.naps.length(self.rng.random())
+            self._awake, self._nap_luck = 0.0, self.rng.random()
         elif state is State.YAWN:
             self._time_left = config.yawn_time
         elif state is State.HAPPY:
@@ -459,6 +499,11 @@ class Pet:
             self._time_left = math.inf
 
     def _live(self, dt):
+        if self._plan:
+            self._approach(dt)
+            return
+        if self.state is not State.SLEEP and not self.forced_state:
+            self._awake += dt
         if self.state is State.WALK and not self._walk(dt):
             return
         if self.state is State.CATCH:
@@ -486,10 +531,9 @@ class Pet:
         elif previous is not State.STAND:
             self._enter(State.STAND)
         else:
-            roll = self.rng.random()
-            if roll < 0.12:
+            if self.naps.due(self._awake, self._nap_luck):
                 self._enter(State.YAWN)
-            elif roll < 0.37 and self._try_jump():
+            elif self.rng.random() < 0.28 and self._try_jump():
                 return
             else:
                 if self.rng.random() < 0.5:
@@ -510,6 +554,20 @@ class Pet:
             return False
         self._start_jump(self.rng.choice(targets))
         return True
+
+    def _approach(self, dt):
+        """Идёт туда, где хватит места для задуманного занятия, и начинает его."""
+        target = self._spot(self._plan, self._half)
+        if target is None:  # окно под ним успели сузить
+            self.calm()
+            return
+        step = self._speed * dt
+        if abs(target - self.x) > step:
+            self.facing = 1 if target > self.x else -1
+            self.x += self.facing * step
+        else:
+            self.x = float(target)
+            self._begin(self._plan)
 
     def _chase(self, dt):
         """Бежит к курсору, но не уходит с поверхности."""

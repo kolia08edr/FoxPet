@@ -2,11 +2,14 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QGroupBox, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+    QVBoxLayout, QWidget,
 )
 
 from fox.core.items import KIND_NAMES
+from fox.core.species import change_refusal
 from fox.core.text import format_coins
+from fox.ui.species_cards import SpeciesCard
 from fox.ui.sprites import item_icon
 
 COLUMNS = 4
@@ -14,9 +17,12 @@ ICON_SIZE = 64
 
 
 class InventoryTab(QScrollArea):
-    def __init__(self, game):
+    def __init__(self, game, focus=None):
         super().__init__()
         self._game = game
+        self._focus = focus
+        self._shown_species = None
+        self.species_buttons = {}  # id вида -> кнопка
         self._shown_owned = None
         self.buttons = {}  # id вещи -> кнопка
 
@@ -35,11 +41,22 @@ class InventoryTab(QScrollArea):
         self.empty_label = QLabel("Пока пусто. Загляните в магазин.")
         self._own_grid = self._add_box(layout, "Мои вещи", self.empty_label)
         self._shop_grid = self._add_box(layout, "Магазин")
+        self.species_box = QGroupBox("Сменить питомца")
+        species_layout = QVBoxLayout(self.species_box)
+        self.species_hint = QLabel()
+        self.species_hint.setWordWrap(True)
+        species_layout.addWidget(self.species_hint)
+        self._species_row = QHBoxLayout()
+        species_layout.addLayout(self._species_row)
+        self.species_box.setVisible(len(game.kinds) > 1)
+        layout.addWidget(self.species_box)
         layout.addStretch()
         self.setWidget(content)
         self.setWidgetResizable(True)
         self.setFrameShape(QScrollArea.Shape.NoFrame)
         game.changed.connect(self.refresh)
+        if focus:
+            focus.active_changed.connect(lambda _: self.refresh())
 
     @staticmethod
     def _add_box(layout, title, *extra):
@@ -63,6 +80,8 @@ class InventoryTab(QScrollArea):
             return
         coins, owned = self._game.coins(), self._game.owned()
         self.coins_label.setText(format_coins(coins))
+        if len(self._game.kinds) > 1:
+            self._refresh_species()
         if set(owned) != self._shown_owned:
             self._shown_owned = set(owned)
             self._rebuild(owned)
@@ -79,6 +98,57 @@ class InventoryTab(QScrollArea):
             else:
                 button.setText(f"Купить за {item.price:g}")
                 button.setEnabled(coins >= item.price)
+
+    # --- смена питомца ----------------------------------------------------
+
+    def _refusal(self):
+        focusing = self._focus is not None and self._focus.active
+        return change_refusal(self._game.change_price, self._game.coins(), focusing)
+
+    def _refresh_species(self):
+        if self._game.species is not self._shown_species:
+            self._shown_species = self._game.species
+            while entry := self._species_row.takeAt(0):
+                entry.widget().hide()
+                entry.widget().deleteLater()
+            self.species_buttons = {}
+            for species in self._game.kinds:
+                if species is self._game.species:
+                    continue
+                card = SpeciesCard(species, 96, f"Сменить за {self._game.change_price:g}")
+                card.button.clicked.connect(lambda _=False, chosen=species: self._change(chosen))
+                self.species_buttons[species.id] = card.button
+                self._species_row.addWidget(card)
+        refusal = self._refusal()
+        self.species_hint.setText(refusal or "Уровни, вещи и весь остальной прогресс сохранятся.")
+        for button in self.species_buttons.values():
+            button.setEnabled(refusal is None)
+
+    def _change(self, species):
+        # Пока окно с вопросом открыто, фокус-сессию могли начать из трея.
+        if self._refusal() is None and self._confirm(species) and self._refusal() is None:
+            self._game.change_species(species)
+        self.refresh()
+
+    def _confirm(self, species):
+        price, coins = self._game.change_price, self._game.coins()
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle("Смена питомца")
+        dialog.setText(f"Сменить {self._game.species.names['whom']} на {species.names['whom']}?")
+        dialog.setInformativeText(
+            f"Цена: {format_coins(round(price))}. Останется: {format_coins(int(coins - price))}.\n"
+            "Уровни, навыки, вещи, достижения и серия сохранятся. "
+            "Вернуть прежнего питомца можно за ту же цену."
+        )
+        change = dialog.addButton("Сменить", QMessageBox.ButtonRole.AcceptRole)
+        cancel = dialog.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        return dialog.clickedButton() is change
+
+    # --- вещи -------------------------------------------------------------
 
     def _rebuild(self, owned):
         for grid in (self._own_grid, self._shop_grid):

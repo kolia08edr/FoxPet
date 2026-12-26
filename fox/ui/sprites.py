@@ -1,4 +1,4 @@
-"""Загрузка спрайтов из assets/sprites (описание — в animations.json)."""
+"""Загрузка спрайтов: у каждого вида своя папка в assets, описание — в её animations.json."""
 
 import json
 from dataclasses import dataclass
@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion, QTransform
 from fox.core.items import Look
 from fox.paths import ASSETS_DIR
 
-SPRITES_DIR = ASSETS_DIR / "sprites"
+SPRITES_DIR = ASSETS_DIR / "sprites"  # лисьи рисунки
 ITEMS_DIR = ASSETS_DIR / "items"
 SNOW = QColor("#ffffff")
 SNOW_STEP = 8  # за четыре кадра сна снежинка пролетает весь домик, и круг замыкается
@@ -36,16 +36,21 @@ class Animation:
 
 def load_animations(size, look=Look()):
     """size — сторона кадра на экране в пикселях. Возвращает {состояние: Animation}."""
-    meta = json.loads((SPRITES_DIR / "animations.json").read_text(encoding="utf-8"))
+    sprites = ASSETS_DIR / look.body.sprites
+    meta = json.loads((sprites / "animations.json").read_text(encoding="utf-8"))
     source, base = meta["frame_size"], meta["head_base"]
-    folder = SPRITES_DIR / look.form
-    worn = [load_item(item) for item in (look.thing, look.hat) if item]
+    folder = sprites / look.form
+    worn = [
+        (load_item(item), base[0] - shift[0], base[1] - shift[1])
+        for item, shift in ((look.thing, look.body.thing_shift), (look.hat, look.body.hat_shift))
+        if item
+    ]
     house = load_item(look.house) if look.house else None
     mirror = QTransform().scale(-1, 1)
     result = {}
     for state, info in meta["states"].items():
         strip = _load_strip(folder / info["file"], source)
-        over = _load_strip(SPRITES_DIR / info["over"], source) if "over" in info else None
+        over = _load_strip(sprites / info["over"], source) if "over" in info else None
         right = []
         for index in range(strip.width() // source):
             frame = QPixmap(source, source)
@@ -56,8 +61,12 @@ def load_animations(size, look=Look()):
             painter.drawPixmap(0, 0, strip, index * source, 0, source, source)
             heads = info["heads"]
             head = heads[min(index, len(heads) - 1)]
-            for item in worn:
-                painter.drawPixmap(head[0] - base[0], head[1] - base[1], item)
+            for item, left, top in worn:
+                painter.drawPixmap(head[0] - left, head[1] - top, item)
+            if rolled := info.get("rolled", {}):  # кувыркается вместе с вещами
+                painter.end()
+                frame = _roll(frame, rolled[index])
+                painter.begin(frame)
             if over:  # сердечки и звёздочки видны и поверх шапки
                 painter.drawPixmap(0, 0, over, index * source, 0, source, source)
             painter.end()
@@ -67,6 +76,27 @@ def load_animations(size, look=Look()):
             right, [f.transformed(mirror) for f in right], info["frame_ms"], info.get("poses", 1)
         )
     return result
+
+
+def _roll(frame, quarters):
+    """Поворачивает кадр на столько четвертей оборота и опускает на пол."""
+    if not quarters:
+        return frame
+    turned = frame.transformed(QTransform().rotate(90 * quarters))
+    down = turned.height() - 1 - QRegion(turned.mask()).boundingRect().bottom()
+    result = QPixmap(frame.size())
+    result.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(result)
+    painter.drawPixmap(0, down, turned)
+    painter.end()
+    return result
+
+
+def portrait(body, size):
+    """Первый кадр начального вида: для значков."""
+    sprites = ASSETS_DIR / body.sprites
+    strip = _load_strip(sprites / "stand.png", 32)
+    return _enlarge(strip.copy(0, 0, strip.height(), strip.height()), size)
 
 
 def _load_strip(path, source):

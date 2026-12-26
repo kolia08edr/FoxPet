@@ -23,7 +23,7 @@ def status_text(updates):
     if state is UpdateState.READY:
         return f"Версия {release.version} скачана и проверена."
     if state is UpdateState.INSTALLING:
-        return "Лисёнок сейчас перезапустится…"
+        return "Программа сейчас перезапустится…"
     if updates.result:
         return result_text(updates.result)
     return "Нажмите кнопку, чтобы узнать, есть ли новая версия."
@@ -32,7 +32,7 @@ def status_text(updates):
 def result_text(result):
     if not result.get("ok"):
         return f"Обновиться не получилось, работает прежняя версия. {result.get('reason', '')}".strip()
-    text = f"Готово, лисёнок обновлён до версии {result.get('to')}."
+    text = f"Готово, программа обновлена до версии {result.get('to')}."
     if result.get("saved"):
         text += (
             f"\nФайлы, которые вы меняли, сохранены в папке программы: «{result['saved']}». "
@@ -48,7 +48,7 @@ def note_text(updates, focus):
             "Программа запущена из исходников, поэтому установить обновление отсюда нельзя."
         )
     elif updates.state in (UpdateState.FOUND, UpdateState.DOWNLOADING, UpdateState.READY):
-        lines.append("Прогресс и настройки сохранятся. Лисёнок закроется и запустится снова.")
+        lines.append("Прогресс и настройки сохранятся. Программа закроется и запустится снова.")
         if focus.active:
             lines.append("Сейчас идёт фокус-сессия: обновление прервёт её без бонуса.")
     if updates.state is UpdateState.READY and updates.changed_files:
@@ -67,7 +67,7 @@ class UpdateWindow(QWidget):
         self._updates = updates
         self._focus = focus
         self._agreed = False  # согласие прервать фокус-сессию
-        self.setWindowTitle("Обновление лисёнка")
+        self.setWindowTitle("Обновление FoxPet")
         self.setWindowIcon(icon)
         self.resize(520, 380)
         layout = QVBoxLayout(self)

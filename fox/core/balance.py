@@ -13,6 +13,7 @@ from fox.core.items import Evolution, Item, ItemKind
 from fox.core.quests import Quest, Repeat
 from fox.core.season import Season, parse_day
 from fox.core.skills import Skill
+from fox.core.sleep import SleepRule
 from fox.paths import CONFIG_DIR
 
 BALANCE_PATH = CONFIG_DIR / "balance.toml"
@@ -62,6 +63,8 @@ class Balance:
     focus: FocusRule
     character: CharacterRule
     boredom: BoredomRule
+    sleep: SleepRule
+    change_price: float  # сколько монет стоит сменить питомца
     hero_levels: LevelCurve
     skill_levels: LevelCurve
     quests: tuple
@@ -100,6 +103,8 @@ def load_balance(path=BALANCE_PATH):
             focus=FocusRule(**{k: _number(v) for k, v in data["focus"].items()}),
             character=_section(CharacterRule, "character", data["character"]),
             boredom=_section(BoredomRule, "boredom", data["boredom"]),
+            sleep=_section(SleepRule, "sleep", data["sleep"]),
+            change_price=_number(data["species"]["change_price"]),
             hero_levels=_curve(data["levels"]["hero"]),
             skill_levels=_curve(data["levels"]["skill"]),
             quests=tuple(_quest(item) for item in data["quests"]),

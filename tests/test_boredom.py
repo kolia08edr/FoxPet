@@ -18,13 +18,14 @@ from fox.app import default_data_dir, instance_name
 from fox.core.balance import BALANCE_PATH, BalanceError, load_balance
 from fox.core.boredom import Boredom, BoredomRule
 from fox.core.items import Look
-from fox.core.pet import AMUSEMENTS, Motion, Pet, PetConfig, State
+from fox.core.pet import AMUSEMENTS, Motion, Pet, State
+from fox.core.species import load_species
 from fox.core.surfaces import FLOOR_ID, Monitor, Platform, Rect, WindowInfo
+from fox.paths import ASSETS_DIR
 from fox.ui import pet_window
 from fox.ui.pet_window import BELL, HEADPHONES, PetWindow
-from fox.ui.sprites import SPRITES_DIR
 
-RULE = BoredomRule({"from": 4, "to": 12}, {"from": 2, "to": 6}, 1, 45)
+RULE = BoredomRule({"from": 4, "to": 12}, {"from": 6, "to": 10}, {"from": 2, "to": 6}, 1, 45)
 FLOOR = Platform(FLOOR_ID, 0, 1920, 1032)
 SHELF = Platform(7, 600, 760, 500)
 HALF = 48
@@ -42,11 +43,11 @@ def grounded(platform=FLOOR, x=700):
 # --- когда и во что играть --------------------------------------------------
 
 
-def history(boredom, pet, hours, headphones=False):
+def history(boredom, pet, hours, headphones=False, may_leave_book=False):
     """[(секунда, занятие)]: лисёнок всё время просто стоит."""
     found = []
     for tick in range(round(hours * 7200)):
-        if state := boredom.pick(tick / 2, pet, HALF, headphones):
+        if state := boredom.pick(tick / 2, pet, HALF, headphones, may_leave_book):
             found.append((tick / 2, state))
     return found
 
@@ -68,7 +69,7 @@ def test_music_needs_headphones():
 
 def test_can_be_switched_off():
     never = {"from": 0, "to": 0}
-    assert history(Boredom(BoredomRule(never, never, 1, 45)), grounded(), 5, headphones=True) == []
+    assert history(Boredom(BoredomRule(never, never, never, 1, 45)), grounded(), 5, headphones=True) == []
 
 
 @pytest.mark.parametrize("state", [
@@ -91,12 +92,40 @@ def test_does_not_start_right_after_other_things():
 
 
 def test_needs_room_to_dig_and_run():
-    shelf = grounded(SHELF, x=SHELF.left)
-    assert {s for _, s in history(Boredom(RULE, random.Random(3)), shelf, 20)} == {
-        State.TAIL, State.SNEEZE}
-    middle = grounded(SHELF, x=680)
-    assert {s for _, s in history(Boredom(RULE, random.Random(3)), middle, 20)} == {
-        State.TAIL, State.SNEEZE, State.DIG}
+    ledge = Platform(7, 600, 690, 500)
+    for platform, games in (
+        (ledge, {State.TAIL, State.SNEEZE}),
+        (SHELF, {State.TAIL, State.SNEEZE, State.DIG}),
+        (FLOOR, GAMES),
+    ):
+        pet = grounded(platform, x=platform.left)  # у самого края место тоже найдётся
+        assert {s for _, s in history(Boredom(RULE, random.Random(3)), pet, 20)} == games
+
+
+def test_reads_and_sometimes_leaves_the_book():
+    pet = grounded()
+    pet.force(State.STUDY)
+    found = history(Boredom(RULE, random.Random(3)), pet, 40, may_leave_book=True)
+    pauses = [b - a for (a, _), (b, _) in zip(found, found[1:])]
+    assert 6 * 60 <= min(pauses) and max(pauses) <= 10 * 60 + 1
+    assert {state for _, state in found} == GAMES
+    assert history(Boredom(RULE, random.Random(3)), pet, 10, headphones=True) == []
+
+
+def test_new_book_starts_with_reading():
+    boredom, pet = Boredom(RULE, random.Random(3)), grounded()
+    boredom.pick(0, pet, HALF)
+    pet.force(State.STUDY)
+    assert boredom.pick(5000, pet, HALF, may_leave_book=True) is None
+    assert boredom.pick(5059, pet, HALF, may_leave_book=True) is None
+    assert boredom.pick(5060, pet, HALF, may_leave_book=True) in GAMES
+
+
+def test_playful_kind_plays_more_often():
+    usual, playful = (
+        len(history(Boredom(RULE, random.Random(3), often), grounded(), 40)) for often in (1, 2)
+    )
+    assert playful == pytest.approx(2 * usual, rel=0.1)
 
 
 # --- поведение --------------------------------------------------------------
@@ -136,6 +165,54 @@ def test_is_interrupted_at_once(state, interrupt, after):
         assert pet.x == x
 
 
+@pytest.mark.parametrize("state", sorted(AMUSEMENTS))
+def test_returns_to_the_book(state):
+    pet = grounded()
+    pet.force(State.STUDY)
+    assert pet.amuse(state, HALF) and pet.state is state
+    for _ in range(300):
+        pet.update(1 / 30)
+    assert pet.state is State.STUDY
+    pet.amuse(state, HALF)
+    assert pet.calm() and pet.state is State.STUDY  # потрогали или пришло напоминание
+    pet.amuse(state, HALF)
+    pet.force(State.STUDY)  # началась фокус-сессия
+    assert pet.state is State.STUDY
+
+
+@pytest.mark.parametrize("state", [State.DIG, State.BUTTERFLY])
+@pytest.mark.parametrize("x", [0, 30, 1900, 1920])
+def test_first_walks_away_from_the_edge(x, state):
+    pet = grounded(x=x)
+    assert pet.fits(state, HALF) and pet.amuse(state, HALF)
+    assert pet.state is State.WALK and pet.moving
+    for _ in range(300):
+        pet.update(1 / 30)
+        if pet.state is not State.WALK:
+            break
+    assert pet.state is state and FLOOR.left + HALF <= pet.x <= FLOOR.right - HALF
+
+
+def test_way_to_the_game_can_be_interrupted():
+    pet = grounded(x=0)
+    pet.amuse(State.DIG, HALF)
+    assert pet.calm() and pet.state is State.STAND
+    pet.amuse(State.DIG, HALF)
+    pet.grab()
+    pet.release()
+    for _ in range(100):
+        pet.update(1 / 30)
+    assert pet.state is not State.DIG
+
+
+def test_window_narrows_on_the_way():
+    pet = grounded(SHELF, x=SHELF.left)
+    pet.amuse(State.DIG, HALF)
+    pet.set_platforms([Platform(SHELF.id, 600, 680, 500)])
+    pet.update(0.03)
+    assert pet.state is State.STAND and not pet.amuse(State.DIG, HALF)
+
+
 def test_calm_leaves_other_states_alone():
     pet = grounded()
     pet._enter(State.SLEEP)
@@ -159,11 +236,13 @@ def test_stops_when_the_window_becomes_narrow():
     assert pet.state is State.STAND and pet.motion is Motion.GROUND
 
 
-def test_time_matches_the_drawings():
-    states = json.loads((SPRITES_DIR / "animations.json").read_text(encoding="utf-8"))["states"]
+@pytest.mark.parametrize("kind", load_species(), ids=lambda kind: kind.id)
+def test_time_matches_the_drawings(kind):
+    path = ASSETS_DIR / kind.body.sprites / "animations.json"
+    states = json.loads(path.read_text(encoding="utf-8"))["states"]
     for state in AMUSEMENTS:
         info = states[state.value]
-        seconds = getattr(PetConfig(), f"{state.value}_time")
+        seconds = getattr(kind.motion, f"{state.value}_time")
         rounds = seconds * 1000 / info["frame_ms"] / len(info["heads"])
         assert rounds == pytest.approx(round(rounds)) and rounds >= 1
 
@@ -172,9 +251,10 @@ def test_time_matches_the_drawings():
 
 
 @pytest.mark.parametrize("old, new", [
-    ("pause_minutes = { from = 4, to = 12 }", "pause_minutes = 4"),
-    ("pause_minutes = { from = 4, to = 12 }", "pause_minutes = { from = 4 }"),
-    ("pause_minutes = { from = 4, to = 12 }", "pause_minutes = { from = 14, to = 12 }"),
+    ("pause_minutes = { from = 1.5, to = 3.5 }", "pause_minutes = 4"),
+    ("pause_minutes = { from = 1.5, to = 3.5 }", "pause_minutes = { from = 4 }"),
+    ("pause_minutes = { from = 1.5, to = 3.5 }", "pause_minutes = { from = 14, to = 12 }"),
+    ("study_pause_minutes = { from = 5.5, to = 9.5 }", ""),
     ("bell_pause_seconds = 45", ""),
     ("[boredom]", "[bored]"),
 ])
@@ -226,7 +306,7 @@ def desk(monkeypatch):
     )
     monkeypatch.setattr(pet_window, "time", SimpleNamespace(monotonic=lambda: desk.now))
     boredom = SimpleNamespace(
-        pick=lambda seconds, pet, half, headphones: desk.wanted, postpone=desk.postponed.append,
+        pick=lambda *_: desk.wanted, postpone=desk.postponed.append,
     )
     desk.window = PetWindow(grounded(), Look(), None, boredom, bell_pause=45)
     desk.window.jingled.connect(lambda: desk.rung.append(desk.now))
@@ -287,15 +367,66 @@ def test_pause_stops_and_forbids(desk):
     assert desk.pet.state is State.DIG
 
 
-@pytest.mark.parametrize("window", [GAME, VIDEO])
-def test_does_not_play_while_any_monitor_is_busy(desk, window):
-    desk.windows = [window]
+def test_goes_on_playing_when_the_other_monitor_becomes_busy(desk):
+    desk.windows = [VIDEO]
+    desk.wait(2)
+    assert desk.pet.state is State.DIG and desk.window.isVisible() and desk.pet.x > 0
+    assert desk.window.fullscreen_now() and desk.pet.state is State.DIG  # проверка не мешает
+
+
+def test_plays_after_running_away_from_the_game(desk):
+    desk.windows = [GAME]
     desk.window.scan()
-    assert desk.pet.state is not State.DIG
+    assert not desk.window.isVisible() and desk.pet.state is not State.DIG
+    states = []
+    while State.DIG not in states:
+        assert len(states) < 1000
+        desk.now += 0.1
+        desk.window.scan()
+        states.append(desk.pet.state)
+        if desk.window.isVisible():
+            assert desk.places[int(desk.window.winId())][0] + 96 <= 0
+    first = states.index(State.DIG)
+    assert State.WALK in states[:first]  # сначала вбегает, потом играет
+
+
+def test_does_not_play_when_both_monitors_are_busy(desk):
+    desk.windows = [GAME, VIDEO]
     for _ in range(40):
         desk.wait(0.5)
-        assert desk.pet.state is not State.DIG
-    assert desk.window.isVisible() and (desk.pet.x < 0) == (window is GAME)
+        assert desk.pet.state is not State.DIG and not desk.window.isVisible()
+
+
+@pytest.mark.parametrize("game", [State.BUTTERFLY, State.DIG])
+def test_never_reaches_the_busy_monitor(desk, game):
+    """Игра началась, когда он уже бежал к ней: останавливается на своём мониторе."""
+    desk.wanted = None
+    desk.pet.calm()
+    desk.pet.x = 130.0
+    desk.pet._enter(State.STAND)
+    desk.window.scan()
+    desk.pet.amuse(game, HALF)
+    desk.pet.facing = -1
+    desk.windows = [VIDEO]
+    for _ in range(80):
+        desk.now += 0.05
+        desk.window.scan()
+        assert desk.places[int(desk.window.winId())][0] >= 0
+
+
+def test_pause_forbids_beside_a_game_too(desk):
+    desk.windows = [VIDEO]
+    desk.window.set_paused(True)
+    desk.wait(5)
+    assert desk.pet.state is not State.DIG
+
+
+def test_music_beside_a_game(desk):
+    desk.windows, desk.wanted = [VIDEO], State.MUSIC
+    desk.window.set_look(Look(hat=HEADPHONES))
+    desk.pet._enter(State.STAND)
+    desk.wait(1)
+    assert desk.pet.state is State.MUSIC
 
 
 def test_hidden_fox_does_not_continue_the_old_game(desk):
