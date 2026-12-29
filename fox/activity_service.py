@@ -20,12 +20,14 @@ class ActivityService(QObject):
     boss_defeated = Signal(object)  # Victory
     progressed = Signal(object)  # день, за который добавилось время или перерыв
 
-    def __init__(self, database, balance, sample=current_sample, idle=idle_seconds, parent=None):
+    def __init__(self, database, balance, sample=current_sample, idle=idle_seconds, today=date.today,
+                 parent=None):
         super().__init__(parent)
         self._db = database
         self._balance = balance
         self._sample = sample
         self._idle = idle
+        self._today = today
         self.exclusions = database.exclusions()
         self.tracker = ActivityTracker(
             self._save_segment, database.rules(), database.idle_limits()
@@ -37,7 +39,7 @@ class ActivityService(QObject):
         self._mood = StudyMood()
         self._breaks = BreakDetector(balance.breaks)
         # Время, записанное до появления опыта или перед сбоем, тоже засчитывается.
-        database.reward_activity(balance)
+        database.reward_activity(balance, today())
         self.hero = Hero(database.experience(), balance)
         self._timer = QTimer(self, interval=SAMPLE_MS)
         self._timer.timeout.connect(self.tick)
@@ -74,7 +76,9 @@ class ActivityService(QObject):
 
     def _update_breaks(self, now, idle, watching=False):
         if self._breaks.update(now, idle, watching):
-            self._db.add_break(now.date(), Skill.HEALTH, self._balance.breaks.experience)
+            self._db.add_break(
+                now.date(), Skill.HEALTH, self._balance.breaks.experience, self._balance
+            )
             self.reload_hero()
             self.progressed.emit(now.date())
 
@@ -84,7 +88,7 @@ class ActivityService(QObject):
 
     def _save_segment(self, segment):
         self._db.save_segment(segment)
-        victories = self._db.reward_activity(self._balance)
+        victories = self._db.reward_activity(self._balance, self._today())
         self.reload_hero()
         for victory in victories:
             self.boss_defeated.emit(victory)
@@ -93,9 +97,7 @@ class ActivityService(QObject):
     def reload_hero(self):
         old = self.hero.level.number
         self.hero = Hero(self._db.experience(), self._balance)
-        gained = self.hero.level.number - old
-        if gained > 0:
-            self._db.add_coins(self._balance.coins.per_level * gained)
+        if self.hero.level.number > old:
             self.leveled_up.emit(self.hero.level.number)
 
     def _publish(self, observation):

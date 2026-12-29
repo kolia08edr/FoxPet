@@ -81,6 +81,7 @@ def test_new_rules_are_added_to_an_old_database_once(path):
     db = Database(path)
     db.save_rules(own)
     db.save_segment(segment())
+    db._db.executescript("DROP TABLE trips; DROP TABLE souvenirs; DROP TABLE income; DROP TABLE chests; DROP TABLE tasks")
     db._db.execute("PRAGMA user_version = 5")  # так выглядит база версий 1.1.0 и 1.2.0
     history = db._db.execute("SELECT * FROM activity").fetchall()
     db.close()
@@ -130,6 +131,7 @@ def test_experience_survives_history_deletion(db):
 def test_failed_reward_changes_nothing(db):
     class Broken:
         damage_per_hour = 100
+        bonus, hero_levels = load_balance().bonus, load_balance().hero_levels
 
         def earned_coins(self, category, seconds):
             return 5

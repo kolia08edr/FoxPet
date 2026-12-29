@@ -130,8 +130,8 @@ def test_coins_for_time_quest_and_level(world):
     world.spend(30, Category.GAMES)
     assert world.game.coins() == 0
     world.spend(60)
-    # 10 за час, 5 за дневной квест, 20 за второй уровень
-    assert world.db.coins() == pytest.approx(35)
+    # 10 за час, 5 за дневной квест (и ещё десятая часть за первый день серии), 20 за второй уровень
+    assert world.db.coins() == pytest.approx(35.5)
 
 
 def test_boss_fight(world):

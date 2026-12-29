@@ -1,0 +1,111 @@
+# Задания дня. Изменения вступают в силу после перезапуска программы.
+#
+# Каждый день выпадает одно задание, а задания последних семи дней не повторяются. Одно в день
+# можно заменить на другое. Награда задана в разделе [daily_task] файла balance.toml.
+#
+# goals — что нужно сделать за день, всё сразу. Время в минутах:
+#   useful — любое полезное время, study — учёба, creative — творчество, order — порядок.
+# Остальное в штуках:
+#   breaks — перерывы, focus — полные фокус-сессии, quests — готовые ежедневные квесты,
+#   chest — открыть сундук дня, finds — подобрать монетки.
+# id не меняйте и не повторяйте: по нему программа помнит, что уже было.
+
+[[tasks]]
+id = "useful_40"
+title = "Провести с пользой 40 минут"
+goals = { useful = 40 }
+
+[[tasks]]
+id = "useful_50"
+title = "Провести с пользой 50 минут"
+goals = { useful = 50 }
+
+[[tasks]]
+id = "useful_60"
+title = "Провести с пользой целый час"
+goals = { useful = 60 }
+
+[[tasks]]
+id = "study_30"
+title = "Поучиться полчаса"
+goals = { study = 30 }
+
+[[tasks]]
+id = "study_45"
+title = "Поучиться 45 минут"
+goals = { study = 45 }
+
+[[tasks]]
+id = "order_10"
+title = "Навести порядок: 10 минут"
+goals = { order = 10 }
+
+[[tasks]]
+id = "creative_15"
+title = "Сделать что-нибудь своё: 15 минут творчества"
+goals = { creative = 15 }
+
+[[tasks]]
+id = "focus_1"
+title = "Пройти фокус-сессию до конца"
+goals = { focus = 1 }
+
+[[tasks]]
+id = "focus_2"
+title = "Пройти две фокус-сессии"
+goals = { focus = 2 }
+
+[[tasks]]
+id = "break_1"
+title = "Поработать и сделать перерыв"
+goals = { useful = 25, breaks = 1 }
+
+[[tasks]]
+id = "study_order"
+title = "Поучиться 20 минут и 5 минут навести порядок"
+goals = { study = 20, order = 5 }
+
+[[tasks]]
+id = "study_break"
+title = "Поучиться полчаса и отдохнуть"
+goals = { study = 30, breaks = 1 }
+
+[[tasks]]
+id = "study_creative"
+title = "Поучиться 20 минут и 10 минут потворить"
+goals = { study = 20, creative = 10 }
+
+[[tasks]]
+id = "focus_break"
+title = "Фокус-сессия, а после неё перерыв"
+goals = { focus = 1, breaks = 1 }
+
+[[tasks]]
+id = "focus_order"
+title = "Фокус-сессия и 5 минут порядка"
+goals = { focus = 1, order = 5 }
+
+[[tasks]]
+id = "chest_useful"
+title = "Открыть сундук дня и позаниматься 40 минут"
+goals = { chest = 1, useful = 40 }
+
+[[tasks]]
+id = "finds_1"
+title = "Подобрать монетку, которую найдёт питомец"
+goals = { finds = 1 }
+
+[[tasks]]
+id = "finds_study"
+title = "Поучиться 25 минут и подобрать монетку"
+goals = { study = 25, finds = 1 }
+
+[[tasks]]
+id = "quest_1"
+title = "Выполнить готовый ежедневный квест"
+goals = { quests = 1 }
+
+[[tasks]]
+id = "chest_focus"
+title = "Открыть сундук дня и пройти фокус-сессию"
+goals = { chest = 1, focus = 1 }

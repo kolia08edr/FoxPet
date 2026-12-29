@@ -6,10 +6,13 @@ from PySide6.QtWidgets import (
 )
 
 from fox.core.categories import CATEGORY_NAMES
+from fox.core.income import factor_text, income_text
 from fox.core.skills import SKILL_NAMES, Skill
-from fox.core.text import format_coins
+from fox.core.text import format_coins, format_days
+from fox.ui.chest_box import ChestBox
 from fox.ui.focus_box import FocusBox
 from fox.ui.sprites import load_animations
+from fox.ui.trip_box import TripBox
 
 PORTRAIT_SIZE = 160
 
@@ -35,16 +38,20 @@ class ExperienceBar(QProgressBar):
 
 
 class HeroTab(QWidget):
-    def __init__(self, service, game, balance, focus):
+    def __init__(self, service, game, balance, focus, trips, quests, daily, open_chests):
         super().__init__()
+        self._quests = quests
         self._service = service
         self._game = game
+        self._trips = trips
+        self._pose = None
         layout = QVBoxLayout(self)
 
         top = QHBoxLayout()
         self.portrait = QLabel()
-        self._show_look(game.look)
+        self._show_look()
         game.look_changed.connect(self._show_look)
+        trips.changed.connect(self._show_pose)
         top.addWidget(self.portrait)
         summary = QVBoxLayout()
         summary.addStretch()
@@ -55,15 +62,26 @@ class HeroTab(QWidget):
         self.level_label.setFont(font)
         self.level_bar = ExperienceBar()
         self.total_label = QLabel()
-        for widget in (self.level_label, self.level_bar, self.total_label):
+        self.bonus_label = QLabel()
+        self.income_label = QLabel()
+        self.income_label.setWordWrap(True)
+        self.bonus_label.setToolTip("Множитель действует на полезное время, сундук, фокус и квесты.")
+        for widget in (
+            self.level_label, self.level_bar, self.total_label, self.bonus_label, self.income_label,
+        ):
             summary.addWidget(widget)
         summary.addStretch()
         top.addLayout(summary, stretch=1)
         layout.addLayout(top)
 
-        self.focus_box = FocusBox(focus, lambda: game.species.title)
+        self.focus_box = FocusBox(focus, lambda: game.species.title, lambda: trips.away)
+        trips.changed.connect(self.focus_box.refresh)
         game.species_changed.connect(lambda _: self.focus_box.refresh())
+        self.chest_box = ChestBox(daily, open_chests)
+        layout.addWidget(self.chest_box)
         layout.addWidget(self.focus_box)
+        self.trip_box = TripBox(trips, game)
+        layout.addWidget(self.trip_box)
 
         box = QGroupBox("Навыки")
         grid = QGridLayout(box)
@@ -85,8 +103,15 @@ class HeroTab(QWidget):
         service.observed.connect(self.refresh)
         game.changed.connect(self.refresh)
 
-    def _show_look(self, look):
-        self.portrait.setPixmap(load_animations(PORTRAIT_SIZE, look)["stand"].right[0])
+    def _show_look(self, *_):
+        """В походе он нарисован с рюкзачком."""
+        self._pose = "hike" if self._trips.away else "stand"
+        animations = load_animations(PORTRAIT_SIZE, self._game.look)
+        self.portrait.setPixmap(animations[self._pose].right[0])
+
+    def _show_pose(self):
+        if (self._pose == "hike") != self._trips.away:
+            self._show_look()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -103,6 +128,14 @@ class HeroTab(QWidget):
             f"Всего опыта: {int(hero.total)}. Главный навык: {main}. "
             f"{format_coins(self._game.coins())}"
         )
+        streak, factor = self._quests.current_streak(), self._quests.factor()
+        self.bonus_label.setVisible(self._quests.has_bonus)
+        self.bonus_label.setText(
+            f"Серия {format_days(streak)}: монет больше в {factor_text(factor)[1:]} раза" if factor > 1
+            else f"За {self._quests.streak_minutes:g} минут пользы начнётся серия, и монет станет больше"
+        )
+        self.income_label.setText(income_text(self._game.income()))
+        self.focus_box.refresh()
         for skill, (label, bar) in self.skill_rows.items():
             level = hero.skill_level(skill)
             label.setText(f"ур. {level.number}")

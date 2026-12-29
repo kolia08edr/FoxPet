@@ -2,17 +2,17 @@
 
 import time
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from fox.core.character import CursorPlay, Topic
+from fox.core.character import Topic
 from fox.core.items import Look
-from fox.core.pet import Motion, State
+from fox.core.pet import Motion, Prey, State
 from fox.core.screens import Action, ScreenWatch, View
 from fox.core.surfaces import build_platforms
 from fox.core.touch import shaking, stroking
-from fox.system import desktop
+from fox.system import desktop, mouse
 from fox.ui.sprites import load_animations
 
 PET_SIZE = 96  # логических пикселей
@@ -20,6 +20,8 @@ MOVE_MS = 33
 SCAN_MS = 500
 HIDDEN_SCAN_MS = 1500
 MAX_STEP = 0.1  # после сна ПК питомец не должен «прожить» всё пропущенное время
+CHEST_PAUSE = 600  # секунд до того, как он принесёт неоткрытый сундук ещё раз
+FIND_PAUSE = 60  # не дали выкопать монетку — попробует не раньше
 MIN_EDGE = 120  # короче этого край окна не годится для прогулки
 SCRUFF = 0.2  # на какой доле высоты картинки загривок, за который его держат
 HOLD_HALF = 0.05  # за столько секунд загривок проходит полпути до курсора
@@ -33,9 +35,13 @@ class PetWindow(QWidget):
     shown = Signal()
     touched = Signal(object)  # Topic: взяли, потрясли, уронили, погладили, разбудили
     jingled = Signal()  # идёт с колокольчиком
+    left = Signal()  # ушёл в поход, на экране пусто
+    scanned = Signal()  # картина окон обновилась
+    dug = Signal()  # выкопал монетку
+    chest_clicked = Signal()
 
     def __init__(self, pet, look=Look(), play=None, boredom=None, bell_pause=0.0):
-        """play — CursorPlay, если лисёнок умеет ловить курсор; boredom — если умеет скучать.
+        """play — CursorPlay, если питомец умеет охотиться на курсор; boredom — если умеет скучать.
 
         bell_pause — сколько секунд колокольчик молчит после звона.
         """
@@ -60,6 +66,13 @@ class PetWindow(QWidget):
         self._may_leave_book = False
         self.hidden_by_user = False
         self.hidden_by_fullscreen = False  # на его мониторе полный экран
+        self.away = False  # он в походе
+        self.find_due = lambda: False  # пора ли выкопать монетку
+        self._find_at = 0.0
+        self._chest_at = None  # когда принести сундук; None — его нет
+        self._returning = False  # поход закончен, ждёт, когда можно войти
+        self._frame = None  # уходит или входит: за границами этого монитора его не рисуем
+        self._mouse = mouse.MouseWatch(self.calm)
         self._screens = ScreenWatch()
         self._view = View()
         self._look = look
@@ -98,8 +111,10 @@ class PetWindow(QWidget):
     def scan(self):
         """Смотрит, какие окна открыты, и уводит питомца с монитора, занятого полным экраном."""
         self._observe()
-        hidden = self.hidden_by_fullscreen or self.hidden_by_user
-        rarely = self.hidden_by_user or self._view.action is Action.HIDE
+        if self._returning:
+            self._come_home()
+        hidden = self.hidden_by_fullscreen or self.hidden_by_user or self.away
+        rarely = self.hidden_by_user or self.away or self._view.action is Action.HIDE
         interval = HIDDEN_SCAN_MS if rarely else SCAN_MS
         if self._scan_timer.interval() != interval:
             self._scan_timer.setInterval(interval)
@@ -108,9 +123,11 @@ class PetWindow(QWidget):
         self.pet.set_platforms(self._platforms())
         if self.isVisible():
             self._watch_cursor()
+            self._bring()
             self._amuse()
             self._tick()
             self._jingle()
+            self.scanned.emit()
 
     def set_paused(self, paused):
         """Пока учёт на паузе, занятий от скуки нет."""
@@ -136,16 +153,23 @@ class PetWindow(QWidget):
         """Можно ли показать важное сообщение: у лисёнка есть место, где не идёт полный экран."""
         if not self.fullscreen_now():
             return True
-        return bool(self._view.allowed) and not self.hidden_by_user
+        return bool(self._view.allowed) and not self.hidden_by_user and not self.away
 
     def _observe(self, dropped=False):
         """dropped — питомца только что отпустили: с занятого монитора он уходит сразу."""
+        x = self.pet.x
+        if self._frame:  # пока он за краем, его место всё равно на этом мониторе
+            x = min(max(x, self._frame.left), self._frame.right - 1)
         self._view = view = self._screens.update(
-            desktop.monitors(), desktop.windows(), self.pet.x, self.pet.y, time.monotonic(),
+            desktop.monitors(), desktop.windows(), x, self.pet.y, time.monotonic(),
         )
-        # На свободном мониторе он занят своим и во время игры, только курсор ей не мешает.
-        if view.action is not Action.STAY or (view.busy and self.pet.state is State.CATCH):
+        if self.away:
+            return
+        if view.action is not Action.STAY:
             self.pet.calm()
+            if self.pet.leaving:  # провожать его взглядом уже некому
+                self._gone()
+                return
         started = view.home in view.busy and view.home.key not in self._busy_at_grab
         if self.pet.motion is Motion.DRAG and not started:
             return  # его держат в руке, а игра под ним началась раньше
@@ -164,6 +188,7 @@ class PetWindow(QWidget):
 
     def _move_to_free_monitor(self):
         self._cancel_drag()
+        self._frame = None
         entry = self._view.entry(self.pet.x, PET_SIZE)
         self.pet.run_in(self._platforms(), entry.x, entry.y, entry.facing)
         if self.isVisible():
@@ -175,7 +200,7 @@ class PetWindow(QWidget):
             self._refresh_visibility()
 
     def _refresh_visibility(self):
-        visible = not (self.hidden_by_user or self.hidden_by_fullscreen)
+        visible = not (self.hidden_by_user or self.hidden_by_fullscreen or self.away)
         if visible == self.isVisible():
             return
         if visible:
@@ -192,8 +217,63 @@ class PetWindow(QWidget):
             self._cancel_drag()
             self.pet.calm()
             self._timer.stop()
+            self._mouse.stop()
             self.hide()
             self.hidden.emit()
+            if self.pet.leaving:
+                self._gone()
+
+    # --- поход ------------------------------------------------------------
+
+    def depart(self):
+        """Уходит за край экрана. Если его и так не видно, пропадает сразу."""
+        self._returning = False
+        if self.away:
+            return
+        self._cancel_drag()
+        door = self._view.door(self.pet.x, PET_SIZE) if self.isVisible() else None
+        if door is None:
+            self._gone()
+            return
+        self._frame = door.bounds
+        self.pet.leave(door.outside, door.side)
+        self._tick()
+
+    def _gone(self):
+        self.pet.stay()
+        self._frame = None
+        self.away = True
+        self._refresh_visibility()
+        self._scan_timer.setInterval(HIDDEN_SCAN_MS)
+        self.left.emit()
+
+    def come_back(self):
+        """Возвращается, как только найдётся монитор без полного экрана."""
+        if not self.away:  # не успел уйти
+            self.pet.stay()
+            self._frame = None
+            return
+        self._returning = True
+        self.scan()
+
+    @property
+    def at_home(self):
+        """Уже вошёл, а не только собирается."""
+        return not self.away and self._frame is None
+
+    def _come_home(self):
+        if self._view.action in (Action.HIDE, Action.WAIT) and not self.hidden_by_user:
+            return
+        door = self._view.door(self.pet.x, PET_SIZE)
+        if door is None:
+            return
+        self._returning = self.away = self.hidden_by_fullscreen = False
+        if self.hidden_by_user:  # увидят его, когда покажут, поэтому без сцены
+            self.pet.run_in(self._platforms(), door.inside, door.y, -door.side)
+            return
+        self._frame = door.bounds
+        self.pet.come_in(self._platforms(), door.outside, door.y, -door.side, door.inside)
+        self._refresh_visibility()
 
     def set_look(self, look):
         self._look = look
@@ -219,35 +299,47 @@ class PetWindow(QWidget):
         now = time.monotonic()
         dt = min(now - self._last_tick, MAX_STEP if self.pet.moving else 5.0)
         self._last_tick = now
-        if self.pet.state is State.CATCH:
-            self.pet.aim(desktop.cursor_position()[0], self._gap())
+        if self.pet.hunting:
+            self._follow_cursor()
         pulling = self.pet.motion is Motion.DRAG and self._hold is not None and self._pull(dt)
         flying = self.pet.state is State.FLY
         self.pet.update(dt)
         landed = flying and self.pet.motion is Motion.GROUND
+        dug, self.pet.found = self.pet.found, False
         self._state_time += dt
         if self.pet.state is not self._state:
             self._state, self._state_time = self.pet.state, 0.0
+        if self.pet.gone:
+            self._gone()
+            return
+        if self._frame and self.pet.state is not State.HIKE and not self.pet.leaving:
+            self._frame = None  # уже дома
+            self.update()
+        self._mouse.start() if self.pet.hunting else self._mouse.stop()
 
         animation = self._animations()[self.pet.state.value]
         elapsed_ms = int(self._state_time * 1000)
         index = elapsed_ms // animation.frame_ms
         shown = (self.pet.state, index, self.pet.facing, self.pet.pose)
-        if shown != self._drawn:
+        if shown != self._drawn or self._frame:
             self._drawn = shown
             self.update()
         self._place()
         # Стоя на месте, просыпаемся только к следующему кадру.
         moving = pulling or self.pet.moving
         wait = MOVE_MS if moving else animation.frame_ms - elapsed_ms % animation.frame_ms
+        if self.pet.hunting:  # чтобы сразу заметить курсор и нажатую кнопку
+            wait = min(wait, MOVE_MS)
         self._timer.start(max(wait, 15))
         if landed:
             self.touched.emit(Topic.LANDED)
+        if dug:
+            self.dug.emit()
 
     def _place(self):
         hwnd = int(self.winId())
         rect = desktop.window_rect(hwnd)
-        position = (round(self.pet.x - rect.width / 2), round(self.pet.y - rect.height))
+        position = (round(self.pet.x - rect.width / 2), round(self.pet.y - self.pet.lift - rect.height))
         if position != self._position or (rect.left, rect.top) != position:
             self._position = position
             desktop.move_window(hwnd, *position)
@@ -258,23 +350,83 @@ class PetWindow(QWidget):
             return
         state, index, facing, pose = self._drawn
         painter = QPainter(self)
+        if self._frame:
+            left = self._position[0] if self._position else round(self.pet.x) - self.width() // 2
+            ratio = self.devicePixelRatioF()
+            painter.setClipRect(QRectF(
+                (self._frame.left - left) / ratio, 0, self._frame.width / ratio, self.height()
+            ))
         painter.drawPixmap(0, 0, self._animations()[state.value].frame(index, facing, pose))
 
     # --- игра с курсором --------------------------------------------------
 
-    def _gap(self):
-        return desktop.window_rect(int(self.winId())).width * CursorPlay.GAP
+    def _prey(self):
+        """Курсор как добыча. None, если его не видно или он на другом мониторе.
+
+        Во время игры на весь экран на соседнем мониторе курсор обычно принадлежит ей.
+        """
+        cursor, home = desktop.visible_cursor(), self._view.home
+        if cursor is None or home is None:
+            return None
+        bounds = home.bounds
+        if not (bounds.left <= cursor[0] < bounds.right and bounds.top <= cursor[1] < bounds.bottom):
+            return None
+        return Prey(*cursor, self._size(), home.work.top)
+
+    def _follow_cursor(self):
+        prey = self._prey()
+        if mouse.pressed() or (prey and self.pet.touches(prey)):
+            self.pet.calm()
+        else:
+            self.pet.aim(prey)
 
     def _watch_cursor(self):
-        if self._play is None or self._press is not None or self._view.busy:
+        if self._play is None or self._press is not None:
             return
-        cursor, seconds = desktop.cursor_position(), time.monotonic()
-        size = desktop.window_rect(int(self.winId())).height
-        if self._play.wants(seconds, cursor, (self.pet.x, self.pet.y), size):
-            if self.pet.play(cursor[0], self._gap()):
-                self._play.started(seconds)
+        prey, seconds = self._prey(), time.monotonic()
+        cursor = (prey.x, prey.y) if prey else None
+        reading = self.pet.state is State.STUDY
+        wants = self._play.wants(
+            seconds, cursor, (self.pet.x, self.pet.y), self._size(), reading
+        )
+        if wants and not mouse.pressed() and self.pet.play(prey, self._may_leave_book):
+            self._play.started(seconds)
+            self._last_tick = seconds  # чтобы рисунки и время сцены шли вровень
 
     # --- скука и вещи -----------------------------------------------------
+
+    def set_chest(self, waiting, delay=0.0):
+        """Есть ли неоткрытый сундук. Новый он принесёт через delay секунд."""
+        if not waiting:
+            self._chest_at = None
+        elif self._chest_at is None or delay:
+            self._chest_at = time.monotonic() + delay
+
+    def _bring(self):
+        """Приносит сундук или копает монетку, если ничем не занят. В фокус-сессии — нет."""
+        if self._press is not None or self._paused:
+            return
+        seconds = time.monotonic()
+        if self._chest_at is not None and seconds >= self._chest_at:
+            if self.pet.offer_chest(self._may_leave_book):
+                self._chest_at = seconds + CHEST_PAUSE
+                self._last_tick = seconds
+            return
+        reading = self.pet.state is State.STUDY
+        if seconds < self._find_at or reading and not self._may_leave_book:
+            return
+        if self.find_due() and self.pet.amuse(State.FIND, self._size() / 2):
+            self._find_at = seconds + FIND_PAUSE
+            self._last_tick = seconds
+
+    def open_chest(self):
+        """Сундук открыли щелчком или в окне."""
+        self.set_chest(False)
+        if self.at_home:
+            self.pet.open_chest()
+            if self.isVisible():
+                self._last_tick = time.monotonic()
+                self._tick()
 
     def _amuse(self):
         if self._boredom is None or self._press is not None:
@@ -332,6 +484,10 @@ class PetWindow(QWidget):
             self._last_tick = time.monotonic()
             self._timer.start(MOVE_MS)
 
+    def pixels(self):
+        """Рост питомца в пикселях его монитора."""
+        return self._size()
+
     def _size(self):
         return desktop.window_rect(int(self.winId())).height
 
@@ -368,6 +524,9 @@ class PetWindow(QWidget):
             self._busy_at_grab = set()
             self.pet.release(self._size())
             self._drop()
+        elif self.pet.state in (State.CHEST, State.TREASURE):
+            if self.pet.state is State.CHEST:
+                self.chest_clicked.emit()
         else:
             woken = self.pet.poke()
             self.clicked.emit()

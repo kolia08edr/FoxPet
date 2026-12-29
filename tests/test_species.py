@@ -17,7 +17,7 @@ from fox.activity_service import ActivityService
 from fox.core.balance import load_balance
 from fox.core.character import Topic
 from fox.core.items import ItemKind, Look
-from fox.core.pet import State
+from fox.core.pet import HUNT, State
 from fox.core.phrases import PHRASES_PATH, check_species, load_phrases
 from fox.core.skills import Skill
 from fox.core.species import (
@@ -137,7 +137,7 @@ def test_everything_in_a_look_is_drawn(kind):
             changed = [a.toImage() != b.toImage() for a, b in pairs]
             if house:
                 assert any(changed) == (state in (State.SLEEP, State.GRUMBLE)), (item.id, state)
-            else:
+            elif state not in (State.CHEST, State.TREASURE):  # сундук закрывает шею
                 assert all(changed), (item.id, state)
 
 
@@ -148,13 +148,15 @@ def test_drawings_are_their_own(kind):
         assert own[state].right[0].toImage() != foxy[state].right[0].toImage()
 
 
-@new_kind
+@each_kind
 def test_one_time_states_last_as_long_as_the_drawings(kind):
     path = ASSETS_DIR / kind.body.sprites / "animations.json"
     states = json.loads(path.read_text(encoding="utf-8"))["states"]
-    for name in ("yawn", "happy", "stretch", "shake", "petted", "grumble"):
+    own = ("yawn", "happy", "stretch", "shake", "petted", "grumble")
+    for name in (*(own if kind is not FOX else ()), *HUNT - {State.STALK}):
+        name = State(name).value
         rounds = getattr(kind.motion, f"{name}_time") * 1000 / states[name]["frame_ms"]
-        rounds /= len(states[name]["heads"])
+        rounds /= len(states[name]["heads"]) / states[name].get("poses", 1)
         assert rounds >= 0.99 and abs(rounds - round(rounds)) < 0.4, (name, rounds)
 
 

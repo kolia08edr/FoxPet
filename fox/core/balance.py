@@ -8,12 +8,15 @@ from fox.core.categories import Category
 from fox.core.achievements import Achievement, AchievementKind
 from fox.core.boredom import BoredomRule
 from fox.core.character import CharacterRule
+from fox.core.cursor import CursorRule
 from fox.core.focus import FocusRule
+from fox.core.income import BonusRule, ChestRule, FindRule, TaskRule
 from fox.core.items import Evolution, Item, ItemKind
 from fox.core.quests import Quest, Repeat
 from fox.core.season import Season, parse_day
 from fox.core.skills import Skill
 from fox.core.sleep import SleepRule
+from fox.core.trips import Length, LengthRule
 from fox.paths import CONFIG_DIR
 
 BALANCE_PATH = CONFIG_DIR / "balance.toml"
@@ -62,13 +65,22 @@ class Balance:
     breaks: BreakRule
     focus: FocusRule
     character: CharacterRule
+    cursor: CursorRule
     boredom: BoredomRule
     sleep: SleepRule
+    trips: dict  # Length -> LengthRule
+    trips_enabled: bool
+    bonus: BonusRule
+    chest: ChestRule
+    finds: FindRule
+    task: TaskRule
     change_price: float  # сколько монет стоит сменить питомца
     hero_levels: LevelCurve
     skill_levels: LevelCurve
     quests: tuple
     custom_experience: dict  # Repeat -> опыт за собственный квест
+    custom_rewarded: float  # сколько своих квестов в день приносят награду
+    custom_coins: float  # и сколько монет они дают самое большее
     streak_minutes: float
     sad_after_days: float
     coins: CoinRule
@@ -102,13 +114,25 @@ def load_balance(path=BALANCE_PATH):
             breaks=BreakRule(**{k: _number(v) for k, v in data["breaks"].items()}),
             focus=FocusRule(**{k: _number(v) for k, v in data["focus"].items()}),
             character=_section(CharacterRule, "character", data["character"]),
+            cursor=_section(CursorRule, "cursor", data["cursor"]),
             boredom=_section(BoredomRule, "boredom", data["boredom"]),
             sleep=_section(SleepRule, "sleep", data["sleep"]),
+            trips={
+                length: _section(LengthRule, f"trips.{length.value}", data["trips"][length.value])
+                for length in Length
+            },
+            trips_enabled=bool(_number(data["trips"]["enabled"])),
+            bonus=_section(BonusRule, "bonus", data["bonus"]),
+            chest=_section(ChestRule, "chest", data["chest"]),
+            finds=_section(FindRule, "finds", data["finds"]),
+            task=_section(TaskRule, "daily_task", data["daily_task"]),
             change_price=_number(data["species"]["change_price"]),
             hero_levels=_curve(data["levels"]["hero"]),
             skill_levels=_curve(data["levels"]["skill"]),
             quests=tuple(_quest(item) for item in data["quests"]),
             custom_experience={r: _number(data["custom_quests"][r.value]) for r in Repeat},
+            custom_rewarded=_number(data["custom_quests"]["rewarded_per_day"]),
+            custom_coins=_number(data["custom_quests"]["coins_per_day"]),
             streak_minutes=_number(data["streak"]["useful_minutes"]),
             sad_after_days=_number(data["streak"]["sad_after_days"]),
             coins=CoinRule(**{k: _number(v) for k, v in data["coins"].items()}),

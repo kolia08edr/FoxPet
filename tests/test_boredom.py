@@ -29,7 +29,7 @@ RULE = BoredomRule({"from": 4, "to": 12}, {"from": 6, "to": 10}, {"from": 2, "to
 FLOOR = Platform(FLOOR_ID, 0, 1920, 1032)
 SHELF = Platform(7, 600, 760, 500)
 HALF = 48
-GAMES = AMUSEMENTS - {State.MUSIC}
+GAMES = AMUSEMENTS - {State.MUSIC, State.FIND}
 
 
 def grounded(platform=FLOOR, x=700):
@@ -64,7 +64,7 @@ def test_games_are_rare_and_do_not_repeat():
 
 def test_music_needs_headphones():
     found = history(Boredom(RULE, random.Random(3)), grounded(), 10, headphones=True)
-    assert {state for _, state in found} == AMUSEMENTS
+    assert {state for _, state in found} == AMUSEMENTS - {State.FIND}
 
 
 def test_can_be_switched_off():

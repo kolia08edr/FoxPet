@@ -124,7 +124,7 @@ class World:
             self.focus.tick()
 
     def take_break(self):
-        self.db.add_break(self.day, Skill.HEALTH, 15)
+        self.db.add_break(self.day, Skill.HEALTH, 15, load_balance())
         self.activity.progressed.emit(self.day)
 
     def restart(self):

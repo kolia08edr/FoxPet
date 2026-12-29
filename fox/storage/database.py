@@ -9,12 +9,15 @@ from pathlib import Path
 
 from fox.core.skills import Skill
 from fox.core.bosses import Boss, Victory, rare_reward, strike
+from fox.core.income import Source
 from fox.core.categories import (
     DEFAULT_RULES, Category, IdleLimits, IdleMode, Rule, missing_rules,
 )
+from fox.core.hero import Hero
 from fox.core.quests import Repeat, Streak, period_key
 from fox.core.reminders import Preferences
 from fox.core.species import FIRST
+from fox.core.trips import Length, Trip, TripState
 
 # Каждый элемент переводит базу на следующую версию (PRAGMA user_version).
 MIGRATIONS = [
@@ -81,6 +84,36 @@ MIGRATIONS = [
     CREATE TABLE achievements (id TEXT PRIMARY KEY, day TEXT NOT NULL);
     """,
     "",  # правила для Word и Claude, см. Database._migrate
+    """
+    CREATE TABLE trips (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        length TEXT NOT NULL,
+        needed REAL NOT NULL,       -- секунд полезного времени
+        coins REAL NOT NULL,
+        story TEXT NOT NULL,
+        souvenir TEXT,
+        done REAL NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'away'  -- away, back, told
+    );
+    CREATE UNIQUE INDEX trips_away ON trips(state) WHERE state = 'away';  -- поход один
+    CREATE TABLE souvenirs (id TEXT PRIMARY KEY, number INTEGER NOT NULL);
+    """,
+    """
+    CREATE TABLE income (           -- сколько монет и откуда получено за день
+        day TEXT NOT NULL,
+        source TEXT NOT NULL,
+        coins REAL NOT NULL,
+        number INTEGER NOT NULL,    -- сколько раз начисляли
+        PRIMARY KEY (day, source)
+    );
+    CREATE TABLE chests (day TEXT PRIMARY KEY, coins REAL NOT NULL, opened INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE tasks (
+        day TEXT PRIMARY KEY,
+        task TEXT NOT NULL,
+        skipped TEXT,               -- задание, которое заменили
+        done INTEGER NOT NULL DEFAULT 0
+    );
+    """,
 ]
 NEW_RULES = 6  # с этой версией базы они добавляются, и только один раз
 
@@ -181,6 +214,9 @@ class Database:
         with self._transaction():
             self._db.execute("DELETE FROM activity")
             self._db.execute("DELETE FROM breaks")
+            # Сегодняшние монеты нужны для дневных пределов, а закрытый сундук нужен только сегодня.
+            self._db.execute("DELETE FROM income WHERE day < ?", (today.isoformat(),))
+            self._db.execute("DELETE FROM chests WHERE opened AND day < ?", (today.isoformat(),))
             # Отметки текущих квестов нужны, чтобы не наградить за них второй раз.
             self._db.execute("DELETE FROM quests_done WHERE period NOT IN (?, ?, ?)", current)
         self._db.execute("VACUUM")
@@ -198,13 +234,23 @@ class Database:
             (skill.value, amount),
         )
 
-    def reward_activity(self, balance):
-        """Начисляет опыт и монеты, бьёт боссов за время, которое ещё не оплачено.
+    @contextmanager
+    def _growth(self, balance, day):
+        """Транзакция, в которой растёт опыт: монеты за новый уровень начислятся вместе с ним."""
+        with self._transaction():
+            before = Hero(self.experience(), balance).level.number
+            yield
+            gained = Hero(self.experience(), balance).level.number - before
+            if gained > 0:
+                self.earn(Source.LEVEL, balance.coins.per_level * gained, day)
+
+    def reward_activity(self, balance, day=None):
+        """Начисляет опыт и монеты, бьёт боссов и двигает поход за ещё не оплаченное время.
 
         Дважды за одно время не начислит. Возвращает победы над боссами.
         """
-        victories = []
-        with self._transaction():
+        victories, useful, coins, day = [], 0.0, 0.0, day or date.today()
+        with self._growth(balance, day):
             rows = self._db.execute(
                 "SELECT category, SUM(seconds - rewarded) FROM activity"
                 " WHERE rewarded < seconds GROUP BY category"
@@ -213,10 +259,74 @@ class Database:
                 gain = balance.experience(Category(category), seconds)
                 if gain:
                     self.add_experience(*gain)
-                self.add_coins(balance.earned_coins(Category(category), seconds))
-                victories += self._strike_bosses(balance, Category(category), seconds)
+                    useful += seconds
+                coins += balance.earned_coins(Category(category), seconds)
+                victories += self._strike_bosses(balance, Category(category), seconds, day)
             self._db.execute("UPDATE activity SET rewarded = seconds WHERE rewarded < seconds")
+            if useful:
+                self.earn(Source.USEFUL, coins * self.factor(balance.bonus, day), day)
+                self._advance_trip(useful, day)
         return victories
+
+    # --- походы -----------------------------------------------------------
+
+    def trip(self):
+        """Последний поход или None."""
+        row = self._db.execute(
+            "SELECT length, needed, coins, story, souvenir, done, state, id FROM trips"
+            " ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        return Trip(Length(row[0]), *row[1:6], TripState(row[6]), row[7])
+
+    def start_trip(self, trip):
+        """False, если питомец уже в походе."""
+        with self._transaction():
+            if self._away():
+                return False
+            self._db.execute(
+                "INSERT INTO trips (length, needed, coins, story, souvenir) VALUES (?, ?, ?, ?, ?)",
+                (trip.length.value, trip.needed, trip.coins, trip.story, trip.souvenir),
+            )
+        return True
+
+    def cancel_trip(self):
+        """Поход прерван: ни добычи, ни следа. False, если он уже закончился."""
+        return bool(self._db.execute("DELETE FROM trips WHERE state = 'away'").rowcount)
+
+    def save_told(self, trip):
+        self._db.execute("UPDATE trips SET state = 'told' WHERE id = ? AND state = 'back'", (trip.id,))
+
+    def stories(self, limit):
+        """Последние истории, сначала новые."""
+        rows = self._db.execute("SELECT story FROM trips ORDER BY id DESC LIMIT ?", (limit,))
+        return [story for (story,) in rows]
+
+    def souvenirs(self):
+        """{id: сколько штук}"""
+        return dict(self._db.execute("SELECT id, number FROM souvenirs"))
+
+    def _away(self):
+        return self._db.execute("SELECT 1 FROM trips WHERE state = 'away'").fetchone() is not None
+
+    def _advance_trip(self, seconds, day):
+        """Внутри общей транзакции: и время, и добыча засчитываются ровно один раз."""
+        self._db.execute(
+            "UPDATE trips SET done = MIN(done + ?, needed) WHERE state = 'away'", (seconds,)
+        )
+        row = self._db.execute(
+            "SELECT coins, souvenir FROM trips WHERE state = 'away' AND done >= needed"
+        ).fetchone()
+        if row is None:
+            return
+        self._db.execute("UPDATE trips SET state = 'back' WHERE state = 'away'")
+        self.earn(Source.TRIP, row[0], day)
+        if row[1]:
+            self._db.execute(
+                "INSERT INTO souvenirs VALUES (?, 1)"
+                " ON CONFLICT(id) DO UPDATE SET number = number + 1", (row[1],)
+            )
 
     # --- монеты и вещи ----------------------------------------------------
 
@@ -225,6 +335,114 @@ class Database:
 
     def add_coins(self, amount):
         self._db.execute("UPDATE wallet SET coins = coins + ?", (amount,))
+
+    def earn(self, source, amount, day):
+        """Начисляет монеты и записывает, откуда они. Вызывается внутри транзакции."""
+        self.add_coins(amount)
+        self._db.execute(
+            "INSERT INTO income VALUES (?, ?, ?, 1) ON CONFLICT(day, source)"
+            " DO UPDATE SET coins = coins + excluded.coins, number = number + 1",
+            (day.isoformat(), source.value, amount),
+        )
+
+    def income(self, day):
+        """{Source: монеты} за день."""
+        rows = self._db.execute(
+            "SELECT source, coins FROM income WHERE day = ?", (day.isoformat(),)
+        )
+        return {Source(source): coins for source, coins in rows}
+
+    def income_numbers(self, day):
+        """{источник: сколько раз за день из него начисляли}"""
+        return dict(self._db.execute(
+            "SELECT source, number FROM income WHERE day = ?", (day.isoformat(),)
+        ))
+
+    def factor(self, bonus, day):
+        """Множитель серии на этот день."""
+        return bonus.factor(self.streak(day).current(day))
+
+    # --- сундук, задание дня и находки ------------------------------------
+
+    def chests(self):
+        """[(день, монеты)] ещё не открытых сундуков."""
+        return self._db.execute("SELECT day, coins FROM chests WHERE NOT opened ORDER BY day").fetchall()
+
+    def has_chest(self, day):
+        """Выдан ли сундук за этот день, даже если уже открыт."""
+        return self._db.execute(
+            "SELECT 1 FROM chests WHERE day = ?", (day.isoformat(),)
+        ).fetchone() is not None
+
+    def add_chest(self, day, coins):
+        """False, если сундук за этот день уже был."""
+        return bool(self._db.execute(
+            "INSERT OR IGNORE INTO chests (day, coins) VALUES (?, ?)", (day.isoformat(), coins)
+        ).rowcount)
+
+    def open_chests(self, day):
+        """Открывает все ждущие сундуки. Возвращает, сколько в них было монет."""
+        with self._transaction():
+            coins = sum(coins for _, coins in self.chests())
+            if coins:
+                self._db.execute("UPDATE chests SET opened = 1 WHERE NOT opened")
+                self.earn(Source.CHEST, coins, day)
+        return coins
+
+    def task(self, day):
+        """(id задания, id заменённого или None, выполнено ли) или None."""
+        row = self._db.execute(
+            "SELECT task, skipped, done FROM tasks WHERE day = ?", (day.isoformat(),)
+        ).fetchone()
+        return (row[0], row[1], bool(row[2])) if row else None
+
+    def add_task(self, day, task):
+        self._db.execute(
+            "INSERT OR IGNORE INTO tasks (day, task) VALUES (?, ?)", (day.isoformat(), task)
+        )
+
+    def swap_task(self, day, task):
+        """Меняет задание, которого больше нет в файле."""
+        self._db.execute(
+            "UPDATE tasks SET task = ? WHERE day = ? AND NOT done", (task, day.isoformat())
+        )
+
+    def replace_task(self, day, task):
+        """False, если сегодня его уже меняли или выполнили."""
+        return bool(self._db.execute(
+            "UPDATE tasks SET skipped = task, task = ?"
+            " WHERE day = ? AND skipped IS NULL AND NOT done", (task, day.isoformat())
+        ).rowcount)
+
+    def recent_tasks(self, day, days):
+        """id заданий этого дня и days дней до него, вместе с заменёнными."""
+        rows = self._db.execute(
+            "SELECT task, skipped FROM tasks WHERE day <= ? ORDER BY day DESC LIMIT ?",
+            (day.isoformat(), days + 1),
+        )
+        return {task for row in rows for task in row if task}
+
+    def finish_task(self, day, coins, today):
+        """Отмечает задание за day выполненным и начисляет монеты. False, если уже начислены."""
+        with self._transaction():
+            done = self._db.execute(
+                "UPDATE tasks SET done = 1 WHERE day = ? AND NOT done", (day.isoformat(),)
+            ).rowcount
+            if done:
+                self.earn(Source.TASK, coins, today)
+        return bool(done)
+
+    def find_left(self, day, rule):
+        """Сколько монет ещё можно найти сегодня."""
+        return max(rule.coins_per_day - self.income(day).get(Source.FIND, 0), 0)
+
+    def pay_find(self, day, coins, rule):
+        """Начисляет находку в пределах дня. Возвращает, сколько вышло."""
+        with self._transaction():
+            coins = min(coins, self.find_left(day, rule))
+            if coins:
+                self.earn(Source.FIND, coins, day)
+        return coins
 
     def inventory(self):
         """{id вещи: надета ли}"""
@@ -259,9 +477,12 @@ class Database:
         return self._setting("species", FIRST)
 
     def change_species(self, species, price):
-        """Меняет питомца и списывает монеты. False, если такой уже есть или монет не хватает."""
+        """Меняет питомца и списывает монеты.
+
+        False, если такой уже есть, монет не хватает или питомец в походе.
+        """
         with self._transaction():
-            if species == self.species() or self.coins() < price:
+            if species == self.species() or self.coins() < price or self._away():
                 return False
             self.add_coins(-price)
             self._save_setting("species", species)
@@ -316,7 +537,7 @@ class Database:
                 self._db.execute(
                     "INSERT INTO achievements VALUES (?, ?)", (item.id, day.isoformat())
                 )
-                self.add_coins(item.coins)
+                self.earn(Source.ACHIEVEMENT, item.coins, day)
             self.save_news(self.news() + [news])
 
     def give(self, item, news):
@@ -336,7 +557,7 @@ class Database:
 
     # --- удары по боссам --------------------------------------------------
 
-    def _strike_bosses(self, balance, category, seconds):
+    def _strike_bosses(self, balance, category, seconds, day):
         victories = []
         damage = balance.damage_per_hour * seconds / 3600
         for boss in strike(self.bosses(), category, damage):
@@ -347,7 +568,7 @@ class Database:
                 item = rare_reward(balance.items, self.inventory())
                 if item:
                     self._add_item(item)
-                self.add_coins(balance.coins.boss)
+                self.earn(Source.BOSS, balance.coins.boss, day)
                 victories.append(Victory(boss, item.title if item else None, balance.coins.boss))
             self._db.execute(
                 "UPDATE bosses SET damage = ?, defeated = ?, reward = ? WHERE id = ?",
@@ -357,8 +578,8 @@ class Database:
 
     # --- перерывы и квесты ------------------------------------------------
 
-    def add_break(self, day, skill, experience):
-        with self._transaction():
+    def add_break(self, day, skill, experience, balance):
+        with self._growth(balance, day):
             self._save_setting("breaks_total", self.breaks_total() + 1)
             self._db.execute("INSERT INTO breaks (day) VALUES (?)", (day.isoformat(),))
             self.add_experience(skill, experience)
@@ -374,10 +595,10 @@ class Database:
             self._save_setting("breaks_total", total)
         return total
 
-    def complete_focus(self, coins, counts):
+    def complete_focus(self, coins, counts, day):
         """Бонус за полную фокус-сессию. counts — идёт ли она в счёт достижений."""
         with self._transaction():
-            self.add_coins(coins)
+            self.earn(Source.FOCUS, coins, day)
             if counts:
                 self._save_setting("focus_sessions", self.focus_sessions() + 1)
 
@@ -409,15 +630,23 @@ class Database:
         rows = self._db.execute("SELECT quest FROM quests_done WHERE period = ?", (period,))
         return {quest for (quest,) in rows}
 
-    def complete_quest(self, quest, period, coins):
-        """Отмечает квест, даёт опыт и монеты. False, если в этом периоде он уже выполнен."""
-        with self._transaction():
+    def complete_quest(self, quest, period, coins, balance, day):
+        """Отмечает квест, даёт опыт и монеты. False, если в этом периоде он уже выполнен.
+
+        Свой квест можно создать и сразу закрыть, поэтому награда за них ограничена в день.
+        """
+        source = Source.CUSTOM if quest.manual else Source.QUEST
+        with self._growth(balance, day):
             added = self._db.execute(
                 "INSERT OR IGNORE INTO quests_done VALUES (?, ?)", (quest.id, period)
             ).rowcount
+            if quest.manual:
+                coins = min(coins, max(balance.custom_coins - self.income(day).get(source, 0), 0))
+                if self.income_numbers(day).get(source.value, 0) >= balance.custom_rewarded:
+                    return bool(added)
             if added:
                 self.add_experience(quest.skill, quest.experience)
-                self.add_coins(coins)
+                self.earn(source, coins, day)
         return bool(added)
 
     def streak(self, today):

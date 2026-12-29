@@ -61,10 +61,6 @@ class QuestService(QObject):
 
     def evaluate(self, day):
         """Проверяет цели за день, в который добавилось время."""
-        for state in self.states(day):
-            quest = state.quest
-            if not quest.manual and not state.done and state.progress >= quest.target:
-                self._complete(quest, day)
         useful = self._balance.useful_seconds(self._db.totals(day))
         if useful >= self._balance.streak_minutes * 60:
             streak = self.streak.mark(day)
@@ -72,13 +68,19 @@ class QuestService(QObject):
                 self.streak = streak
                 self._db.save_streak(streak)
                 self.refresh_mood()
+        for state in self.states(day):
+            quest = state.quest
+            if not quest.manual and not state.done and state.progress >= quest.target:
+                self._complete(quest, day)
 
     def complete_manual(self, quest):
         self._complete(quest, self._today())
 
     def _complete(self, quest, day):
-        coins = self._balance.coins.quest(quest.repeat)
-        if self._db.complete_quest(quest, period_key(quest.repeat, day), coins):
+        today = self._today()
+        coins = self._balance.coins.quest(quest.repeat) * self.factor()
+        period = period_key(quest.repeat, day)
+        if self._db.complete_quest(quest, period, coins, self._balance, today):
             self._activity.reload_hero()
             self.completed.emit(quest)
 
@@ -87,6 +89,19 @@ class QuestService(QObject):
 
     def remove_custom(self, quest):
         self._db.remove_custom_quest(int(quest.id.removeprefix("custom:")))
+
+    @property
+    def custom_limits(self):
+        """(сколько своих квестов в день приносят награду, сколько монет они дают самое большее)"""
+        return self._balance.custom_rewarded, self._balance.custom_coins
+
+    @property
+    def has_bonus(self):
+        return bool(self._balance.bonus.per_day)
+
+    def factor(self):
+        """Во сколько раз серия увеличивает монеты сегодня."""
+        return self._balance.bonus.factor(self.current_streak())
 
     def current_streak(self):
         return self.streak.current(self._today())

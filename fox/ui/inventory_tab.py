@@ -11,16 +11,18 @@ from fox.core.species import change_refusal
 from fox.core.text import format_coins
 from fox.ui.species_cards import SpeciesCard
 from fox.ui.sprites import item_icon
+from fox.ui.trip_box import SouvenirBox
 
 COLUMNS = 4
 ICON_SIZE = 64
 
 
 class InventoryTab(QScrollArea):
-    def __init__(self, game, focus=None):
+    def __init__(self, game, focus=None, trips=None):
         super().__init__()
         self._game = game
         self._focus = focus
+        self._trips = trips
         self._shown_species = None
         self.species_buttons = {}  # id вида -> кнопка
         self._shown_owned = None
@@ -34,12 +36,15 @@ class InventoryTab(QScrollArea):
         font.setBold(True)
         self.coins_label.setFont(font)
         layout.addWidget(self.coins_label)
-        hint = QLabel("Монеты дают за полезное время, квесты, новые уровни, достижения и боссов.")
+        hint = QLabel("Монеты дают за полезное время, квесты, новые уровни, достижения, боссов и походы.")
         hint.setEnabled(False)
         layout.addWidget(hint)
 
         self.empty_label = QLabel("Пока пусто. Загляните в магазин.")
         self._own_grid = self._add_box(layout, "Мои вещи", self.empty_label)
+        if trips:
+            self.souvenir_box = SouvenirBox(trips)
+            layout.addWidget(self.souvenir_box)
         self._shop_grid = self._add_box(layout, "Магазин")
         self.species_box = QGroupBox("Сменить питомца")
         species_layout = QVBoxLayout(self.species_box)
@@ -57,6 +62,9 @@ class InventoryTab(QScrollArea):
         game.changed.connect(self.refresh)
         if focus:
             focus.active_changed.connect(lambda _: self.refresh())
+        if trips:
+            trips.departed.connect(self.refresh)
+            trips.returned.connect(self.refresh)
 
     @staticmethod
     def _add_box(layout, title, *extra):
@@ -103,7 +111,8 @@ class InventoryTab(QScrollArea):
 
     def _refusal(self):
         focusing = self._focus is not None and self._focus.active
-        return change_refusal(self._game.change_price, self._game.coins(), focusing)
+        away = self._trips is not None and self._trips.away
+        return change_refusal(self._game.change_price, self._game.coins(), focusing, away)
 
     def _refresh_species(self):
         if self._game.species is not self._shown_species:

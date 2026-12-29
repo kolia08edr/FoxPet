@@ -27,6 +27,17 @@ class Entry:
 
 
 @dataclass(frozen=True)
+class Door:
+    """Край экрана, за который уходят в поход и из-за которого возвращаются."""
+
+    bounds: Rect  # монитор: за его границами питомца не рисуют
+    side: int  # 1 — правый край, -1 — левый
+    outside: float  # x, где питомца уже не видно
+    inside: float  # x, где он уже вошёл
+    y: float  # пол
+
+
+@dataclass(frozen=True)
 class View:
     monitors: tuple = ()
     windows: tuple = ()
@@ -48,11 +59,7 @@ class View:
 
     def entry(self, x, size):
         """Край ближайшего к занятому свободного монитора."""
-        home = self.home.bounds
-        place = min(
-            self.places(size),
-            key=lambda m: (_distance(m.bounds, home), abs(_middle(m.bounds) - _middle(home))),
-        )
+        home, place = self.home.bounds, self._nearest(size)
         half = size * place.scale / 2
         left = max(place.work.left, place.bounds.left + half)
         right = min(place.work.right, place.bounds.right - half)
@@ -63,6 +70,37 @@ class View:
         else:  # один над другим
             from_left = x - left <= right - x
         return Entry(left if from_left else right, place.work.bottom, 1 if from_left else -1)
+
+    def door(self, x, size):
+        """Ближайший к x край своего монитора, а если он занят — свободного рядом.
+
+        Лучше тот край, за которым нет другого монитора. Рядом с занятым питомец
+        границу не переходит. None, если свободных мониторов нет.
+        """
+        if self.home is None or not self.allowed:
+            return None
+        place = self._nearest(size)
+        bounds, half = place.bounds, size * place.scale / 2
+        choices = []
+        for side, edge in ((-1, bounds.left), (1, bounds.right)):
+            beside = [
+                m for m in self.monitors
+                if m.bounds.top < bounds.bottom and m.bounds.bottom > bounds.top
+                and abs((m.bounds.right if side < 0 else m.bounds.left) - edge) < 2 * half
+            ]
+            closed = any(m not in self.allowed for m in beside)
+            choices.append((closed, bool(beside), abs(x - edge), side, edge))
+        closed, _, _, side, edge = min(choices)
+        outside = edge + side * half * (-1 if closed else 1)
+        return Door(bounds, side, outside, edge - side * 4 * half, place.work.bottom)
+
+    def _nearest(self, size):
+        """Свой монитор, а если он занят — ближайший свободный."""
+        home = self.home.bounds
+        return min(
+            self.places(size),
+            key=lambda m: (_distance(m.bounds, home), abs(_middle(m.bounds) - _middle(home))),
+        )
 
 
 class ScreenWatch:

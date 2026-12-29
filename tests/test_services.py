@@ -19,6 +19,8 @@ from fox.core.reminders import Preferences
 from fox.core.skills import Skill
 from fox.core.tracker import Observation, Segment, Status
 from fox.focus_service import FocusService
+from fox.core.tasks import load_tasks
+from fox.daily_service import DailyService
 from fox.game_service import GameService
 from fox.quest_service import QuestService
 from fox.reminder_service import ReminderService
@@ -84,7 +86,7 @@ def test_weekly_quest_sums_days(world):
 
 def test_breaks_quest_gives_health(world):
     for _ in range(2):
-        world.db.add_break(world.day, Skill.HEALTH, 15)
+        world.db.add_break(world.day, Skill.HEALTH, 15, world.balance)
         world.activity.progressed.emit(world.day)
     assert world.completed == ["breaks_day"]
     assert world.activity.hero.experience[Skill.HEALTH] == 40
@@ -181,11 +183,16 @@ def test_preferences_are_saved(world, reminders):
 
 def test_quests_tab(world):
     game = GameService(world.activity, world.quests, world.db, world.balance)
+    focus = FocusService(world.activity, game, world.balance.focus)
     rewards = RewardService(
-        world.activity, world.quests, game, FocusService(world.activity, game, world.balance.focus),
+        world.activity, world.quests, game, focus,
         world.db, world.balance, lambda: True, lambda: world.day,
     )
-    tab = QuestsTab(world.activity, world.quests, game, rewards)
+    daily = DailyService(
+        world.activity, world.quests, game, focus, world.db, world.balance, load_tasks(),
+        lambda: world.day,
+    )
+    tab = QuestsTab(world.activity, world.quests, game, rewards, daily)
     tab.show()
     world.spend(30)
     tab.refresh()
@@ -198,6 +205,11 @@ def test_quests_tab(world):
     assert row.text() == DONE and not row.isEnabled()
     skills = [tab.skill_box.itemData(i) for i in range(tab.skill_box.count())]
     assert Skill.HEALTH.value not in skills
+    task, *_ = daily.task()
+    assert tab.task_label.text() == task.title and tab.task_reward.text() == "+12 монет"
+    tab.task_button.click()
+    assert tab.task_label.text() == daily.task()[0].title != task.title
+    assert not tab.task_button.isVisible()
     tab.close()
 
 

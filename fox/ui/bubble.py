@@ -43,6 +43,15 @@ class Bubble(QLabel):
         if self._pet_window.isVisible() and (self._chatting or not self.isVisible()):
             self._next()
 
+    def renew(self, old, text):
+        """Важное сообщение вместо другого, которое начиналось с old и уже устарело."""
+        for stale in [item for item in self._queue if item.startswith(old)]:
+            self._queue.remove(stale)
+        self._queue.appendleft(text)
+        shown = self._current is not None and self._current.startswith(old)
+        if self._pet_window.isVisible() and (shown or self._chatting or not self.isVisible()):
+            self._next()
+
     def chat(self, text):
         """Реплика просто так. Если облачко занято или лисёнка не видно, пропадает."""
         if self._pet_window.isVisible() and not self.isVisible():
@@ -57,6 +66,12 @@ class Bubble(QLabel):
         self.clear_all()
         if not self._pet_window.hidden_by_user:
             self._queue.extend(waiting)
+
+    def take(self):
+        """Отдаёт важные сообщения, которые ещё ждут: питомец ушёл в поход."""
+        waiting = list(self._queue)
+        self.clear_all()
+        return waiting
 
     def _pet_shown(self):
         if not self.isVisible():

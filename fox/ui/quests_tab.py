@@ -7,7 +7,8 @@ from PySide6.QtWidgets import (
 
 from fox.core.quests import REPEAT_NAMES, Repeat
 from fox.core.skills import SKILL_NAMES, Skill
-from fox.core.text import format_days, format_duration
+from fox.core.tasks import progress_text as task_text
+from fox.core.text import format_coins, format_days, format_duration
 from fox.ui.achievement_box import AchievementBox
 from fox.ui.boss_box import BossBox
 
@@ -24,8 +25,9 @@ def progress_text(state):
 
 
 class QuestsTab(QScrollArea):
-    def __init__(self, activity, quests, game, rewards):
+    def __init__(self, activity, quests, game, rewards, daily):
         super().__init__()
+        self._daily = daily
         self._activity = activity
         self._quests = quests
         self._shown_ids = None
@@ -43,6 +45,26 @@ class QuestsTab(QScrollArea):
         layout.addWidget(self.streak_label)
         layout.addWidget(self.streak_hint)
 
+        self.task_box = QGroupBox("Задание дня")
+        task_grid = QGridLayout(self.task_box)
+        self.task_label, self.task_reward = QLabel(), QLabel()
+        self.task_label.setWordWrap(True)
+        self.task_reward.setEnabled(False)
+        self.task_bar = QProgressBar()
+        self.task_bar.setRange(0, 100)
+        self.task_progress = QLabel()
+        self.task_progress.setEnabled(False)
+        self.task_button = QPushButton("Заменить")
+        self.task_button.setToolTip("Другое задание. Менять можно один раз в день.")
+        self.task_button.clicked.connect(self._replace_task)
+        task_grid.addWidget(self.task_label, 0, 0)
+        task_grid.addWidget(self.task_reward, 0, 1)
+        task_grid.addWidget(self.task_button, 0, 2)
+        task_grid.addWidget(self.task_bar, 1, 0, 1, 3)
+        task_grid.addWidget(self.task_progress, 2, 0, 1, 3)
+        task_grid.setColumnStretch(0, 1)
+        layout.addWidget(self.task_box)
+
         self._grids = {}
         for key, title in (("day", "Ежедневные"), ("week", "Недельные"), ("custom", "Мои квесты")):
             box = QGroupBox(title)
@@ -51,6 +73,13 @@ class QuestsTab(QScrollArea):
             box_layout.addLayout(grid)
             if key == "custom":
                 box_layout.addLayout(self._build_form())
+                number, coins = quests.custom_limits
+                hint = QLabel(
+                    f"Награду в день дают первые {number:g} своих квестов, "
+                    f"монет за них не больше {coins:g}."
+                )
+                hint.setEnabled(False)
+                box_layout.addWidget(hint)
             self._grids[key] = grid
             layout.addWidget(box)
         self.boss_box = BossBox(game)
@@ -64,6 +93,7 @@ class QuestsTab(QScrollArea):
 
         activity.observed.connect(self.refresh)
         quests.completed.connect(self.refresh)
+        daily.changed.connect(self._show_task)
 
     def _build_form(self):
         row = QHBoxLayout()
@@ -97,6 +127,7 @@ class QuestsTab(QScrollArea):
             f"Лучшая: {format_days(self._quests.streak.best)}. День засчитывается "
             f"за {self._quests.streak_minutes:g} минут полезных дел"
         )
+        self._show_task()
         self.achievement_box.refresh()
         states = self._quests.states()
         ids = [state.quest.id for state in states]
@@ -113,6 +144,25 @@ class QuestsTab(QScrollArea):
             else:
                 button.setEnabled(not state.done)
                 button.setText(DONE if state.done else "Готово")
+
+    def _show_task(self):
+        if not self.isVisible():
+            return
+        found = self._daily.task()
+        self.task_box.setVisible(found is not None)
+        if found is None:
+            return
+        task, facts, done, replaceable = found
+        self.task_label.setText(task.title)
+        self.task_reward.setText(f"+{format_coins(self._daily.task_coins)}")
+        self.task_bar.setValue(100 if done else int(task.share(facts) * 100))
+        self.task_bar.setFormat(DONE if done else "%p%")
+        self.task_progress.setVisible(not done)
+        self.task_progress.setText(f"Сделано: {task_text(task, facts)}")
+        self.task_button.setVisible(replaceable)
+
+    def _replace_task(self):
+        self._daily.replace_task()
 
     def _rebuild(self, states):
         for grid in self._grids.values():

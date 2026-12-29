@@ -198,14 +198,6 @@ def test_hidden_by_tray_waits(desk):
     assert desk.window.isVisible() and desk.window.pet.x < 0
 
 
-def test_does_not_catch_the_cursor_during_a_game(desk):
-    desk.window._play = SimpleNamespace(wants=lambda *_: True, started=lambda *_: None)
-    desk.windows = [VIDEO]
-    desk.window.pet._enter(State.CATCH)
-    desk.wait(1)
-    assert desk.window.pet.state is not State.CATCH
-
-
 # --- облачко и звук ---------------------------------------------------------
 
 

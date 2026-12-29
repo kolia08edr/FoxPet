@@ -11,6 +11,7 @@ from fox.paths import ASSETS_DIR
 
 SPRITES_DIR = ASSETS_DIR / "sprites"  # лисьи рисунки
 ITEMS_DIR = ASSETS_DIR / "items"
+SOUVENIRS_DIR = ASSETS_DIR / "souvenirs"
 SNOW = QColor("#ffffff")
 SNOW_STEP = 8  # за четыре кадра сна снежинка пролетает весь домик, и круг замыкается
 SNOWFLAKES = (
@@ -140,9 +141,29 @@ def load_item(item_id):
     return pixmap
 
 
+def load_souvenir(souvenir_id):
+    pixmap = QPixmap(str(SOUVENIRS_DIR / f"{souvenir_id}.png"))
+    if pixmap.isNull():
+        raise ValueError(f"Нет картинки сувенира: {souvenir_id}.png")
+    return pixmap
+
+
+def load_coin(size):
+    """Кадры монетки, size — сторона на экране в пикселях."""
+    strip = _load_strip(ASSETS_DIR / "coin.png", 8)
+    return [_enlarge(strip.copy(x, 0, 8, 8), size) for x in range(0, strip.width(), 8)]
+
+
 def item_icon(item_id, size):
-    """Вещь без пустых полей, увеличенная в целое число раз."""
-    pixmap = load_item(item_id)
+    return _icon(load_item(item_id), size)
+
+
+def souvenir_icon(souvenir_id, size):
+    return _icon(load_souvenir(souvenir_id), size)
+
+
+def _icon(pixmap, size):
+    """Рисунок без пустых полей, увеличенный в целое число раз."""
     pixmap = pixmap.copy(QRegion(pixmap.mask()).boundingRect())
     longest = max(pixmap.width(), pixmap.height())
     return _enlarge(pixmap, longest * max(size // longest, 1))

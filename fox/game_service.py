@@ -18,6 +18,7 @@ class GameService(QObject):
         self._activity = activity
         self._db = database
         self._balance = balance
+        self._quests = quests
         self._today = today
         self.items = balance.items
         self.kinds = kinds or load_species()
@@ -48,9 +49,20 @@ class GameService(QObject):
     def coins(self):
         return int(self._db.coins())
 
+    def income(self):
+        """{Source: монеты} за сегодня."""
+        return self._db.income(self._today())
+
+    def focus_coins(self, rule):
+        """Бонус за фокус-сессию вместе с множителем серии."""
+        return rule.coins * self._quests.factor()
+
     def complete_focus(self, rule):
-        self._db.complete_focus(rule.coins, rule.counts)
+        """Сколько монет начислено."""
+        coins = self.focus_coins(rule)
+        self._db.complete_focus(coins, rule.counts, self._today())
         self.changed.emit()
+        return coins
 
     def owned(self):
         """{id вещи: надета ли}"""

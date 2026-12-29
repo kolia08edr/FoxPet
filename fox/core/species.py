@@ -66,8 +66,13 @@ def find_species(kinds, species_id):
     return next((kind for kind in kinds if kind.id == species_id), kinds[0])
 
 
-def change_refusal(price, coins, focusing):
+def change_refusal(price, coins, focusing, away=False):
     """Почему сменить питомца сейчас нельзя. None — можно."""
+    if away:
+        return (
+            "Питомец сейчас в походе. Сменить его можно, когда он вернётся. "
+            "Позвать его домой раньше можно на вкладке «Герой»."
+        )
     if focusing:
         return "Во время фокус-сессии сменить питомца нельзя."
     if coins < price:

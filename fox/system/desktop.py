@@ -105,6 +105,12 @@ def cursor_position():
     return win32api.GetCursorPos()
 
 
+def visible_cursor():
+    """Где курсор, или None, если его не видно: например, его спрятала игра."""
+    flags, _, position = win32gui.GetCursorInfo()
+    return position if flags & win32con.CURSOR_SHOWING else None
+
+
 def window_rect(hwnd):
     return Rect(*win32gui.GetWindowRect(hwnd))
 

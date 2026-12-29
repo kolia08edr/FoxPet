@@ -17,8 +17,8 @@ from PySide6.QtWidgets import QApplication
 from fox.character_service import CharacterService
 from fox.core.balance import BALANCE_PATH, BalanceError, load_balance
 from fox.core.categories import Category
-from fox.core.character import CursorPlay, Facts, Remarks, Topic, in_hours, stretch_due
-from fox.core.pet import Motion, Pet, State
+from fox.core.character import Facts, Remarks, Topic, in_hours, stretch_due
+from fox.core.pet import Motion, Pet, Prey, State
 from fox.core.phrases import load_phrases
 from fox.core.reminders import Preferences
 from fox.core.surfaces import FLOOR_ID, Monitor, Platform, Rect, WindowInfo
@@ -57,7 +57,7 @@ def test_stretch_is_once_a_day_and_only_in_the_morning():
 
 
 @pytest.mark.parametrize("old, new", [
-    ("night_from = 23 ", "night_from = 25 "), ("cursor_chance = 0.05", "cursor_chance = 5"),
+    ("night_from = 23 ", "night_from = 25 "),
     ("touch_chance = 0.25", "touch_chance = 25"), ("touch_chance = 0.25", ""),
     ("{ rare = 45, usual = 20, often = 8 }", "20"),
     ("{ rare = 45, usual = 20, often = 8 }", "{ rare = 45, usual = 20 }"),
@@ -402,20 +402,7 @@ def test_old_preferences_get_remarks(world):
     assert not world.db.preferences().remarks and world.db.preferences().remark_frequency == "usual"
 
 
-# --- курсор -----------------------------------------------------------------
-
-
-def test_cursor_must_move_nearby():
-    play = CursorPlay(replace(RULE, cursor_chance=1))
-    pet = (500, 1000)
-    assert not play.wants(0, (700, 950), pet, 100)  # прошлого положения ещё нет
-    assert not play.wants(1, (700, 950), pet, 100)
-    assert play.wants(2, (710, 950), pet, 100)
-    for cursor in ((510, 950), (1000, 950), (700, 700), (700, 1100)):  # на нём, далеко, выше, ниже
-        assert not play.wants(3, cursor, pet, 100)
-    play.started(10)
-    assert not play.wants(11, (700, 950), pet, 100)
-    assert play.wants(10 + RULE.cursor_pause_minutes * 60, (710, 950), pet, 100)
+# --- занятия и обязательные состояния ----------------------------------------
 
 
 def grounded(x=500):
@@ -430,38 +417,9 @@ def run(pet, seconds):
         pet.update(1 / 30)
 
 
-@pytest.mark.parametrize("cursor, stop", [(700, 640), (300, 360), (530, 500)])
-def test_chases_but_never_gets_under_the_cursor(cursor, stop):
-    pet = grounded()
-    assert pet.play(cursor, 60)
-    run(pet, 2)
-    assert pet.state is State.CATCH and pet.x == pytest.approx(stop)
-    assert pet.facing == (1 if cursor > 500 else -1)
-    run(pet, 1.5)
-    assert pet.state is not State.CATCH
-
-
-def test_chase_stays_on_the_surface():
-    pet = grounded(1850)
-    pet.play(2500, 60)
-    run(pet, 2)
-    assert pet.motion is Motion.GROUND and pet.x <= FLOOR.right
-
-
-def test_does_not_play_when_busy():
-    pet = grounded()
-    pet.force(State.STUDY)
-    assert not pet.play(700, 60)
-    pet.force(None)
-    pet._enter(State.SLEEP)
-    assert not pet.play(700, 60)
-    pet.grab()
-    assert not pet.play(700, 60) and not pet.stretch()
-
-
 def test_focus_interrupts_the_play_and_stretch_returns_to_study():
     pet = grounded()
-    pet.play(700, 60)
+    assert pet.play(Prey(700, 950, 96))
     pet.force(State.STUDY)
     assert pet.state is State.STUDY
     assert pet.stretch()

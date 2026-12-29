@@ -6,7 +6,8 @@
 Лисёнок смотрит вправо, лапы стоят на нижней строке кадра.
 
 Запуск: .venv\\Scripts\\python.exe tools\\make_sprites.py
-Готовые рисунки не трогает, дорисовывает только недостающие. Ключ --redraw перерисовывает все.
+Готовые рисунки не трогает, дорисовывает только недостающие. Ключ --redraw перерисовывает все,
+а --redraw catch stalk — только эти состояния.
 """
 
 import argparse
@@ -43,6 +44,7 @@ PALETTE = {
     "N": "#a9744f",  # земля светлее
     "v": "#9b7bf2",  # крылья бабочки
     "V": "#d3c4ff",
+    "Y": "#d99a1c",  # тень на золоте
 }
 
 HEAD = [
@@ -225,11 +227,43 @@ PUFF = [".uw", "uwwu", ".uw"]
 BUTTERFLY = (["vv.vv", "vVkVv", ".vkv."], [".v.v.", ".VkV.", "..k.."])  # крылья раскрыты, сложены
 
 
-HEAD = [row.replace("b", "e") for row in HEAD]
+# Уши торчком: рисунок на две строки выше обычной головы.
+HEAD_ALERT = ["..kk........kk..", ".kook......kook.", ".kobk......kbok."] + HEAD[1:]
+TAIL_LOW = [  # хвост стелется по земле, кончик подрагивает
+    "..kkkkkkkk",
+    ".kwwoooooo",
+    "kwwwoooooo",
+    ".kwwoodddd",
+    "..kkkkkkkk",
+]
+TAIL_LOW_FLICK = [
+    ".kk.......",
+    "kwwkkkkkkk",
+    "kwwwoooooo",
+    ".kwwoooooo",
+    "..kkoodddd",
+    "....kkkkkk",
+]
+BANG = ["kkkk", "kyyk", "kyyk", "kyyk", "kkkk", "kyyk", "kkkk"]  # знак над головой
+WHAT = [".kkkk.", "kyyyyk", "kykkyk", ".kkyyk", ".kyyk.", ".kkkk.", ".kyyk.", ".kkkk."]
+DOTS = ["kkkkkkk", "kwkwkwk", "kkkkkkk"]
+SPARK = ["..y..", "..y..", "yywyy", "..y..", "..y.."]
+PACK = [  # рюкзачок со скатанным ковриком
+    ".kkkkkk.",
+    "kNnNnNnk",
+    "kkkkkkkk",
+    "krrrrrrk",
+    "krwwwwrk",
+    "krrrrrrk",
+    "krrrrrrk",
+    ".kkkkkk.",
+]
+
+HEAD, HEAD_ALERT = ([row.replace("b", "e") for row in head] for head in (HEAD, HEAD_ALERT))
 HEAD_SAD = [row.replace("b", "e") for row in HEAD_SAD]
-TAIL_UP, TAIL_SWAY, TAIL_DOWN, TAIL_WRAP, HANG_TAIL = (
+TAIL_UP, TAIL_SWAY, TAIL_DOWN, TAIL_WRAP, HANG_TAIL, TAIL_LOW, TAIL_LOW_FLICK = (
     [row.replace("w", "a") for row in tail]
-    for tail in (TAIL_UP, TAIL_SWAY, TAIL_DOWN, TAIL_WRAP, HANG_TAIL)
+    for tail in (TAIL_UP, TAIL_SWAY, TAIL_DOWN, TAIL_WRAP, HANG_TAIL, TAIL_LOW, TAIL_LOW_FLICK)
 )
 
 # Формы эволюции: главный навык -> (кончик хвоста, уши и носочки).
@@ -290,6 +324,12 @@ def face(frame, x, y, eyes="open", mouth="shut"):
         for eye in (left, right):
             frame.put(["kk", "kk", "kk"], eye, y + 6)
             frame.dot(eye + 1, y + 6, "w")
+    elif eyes == "wide":
+        for eye in (left, right):
+            frame.put(["kkk", "kkw", "kkk", "kkk"], eye - 1, y + 5)
+    elif eyes == "up":
+        for eye in (left, right):
+            frame.put(["kww", "kkw", "kkk", "kkk"], eye - 1, y + 4)
     elif eyes == "down":
         for eye in (left, right):
             frame.put(["kk", "kk"], eye, y + 8)
@@ -316,7 +356,8 @@ def face(frame, x, y, eyes="open", mouth="shut"):
         frame.put(["k..k", ".kk."], x + 7, y + 10)
 
 
-def standing(legs=(0, 0, 0, 0), bob=0, tail=TAIL_UP, eyes="open", mouth="shut", lift=0):
+def standing(legs=(0, 0, 0, 0), bob=0, tail=TAIL_UP, eyes="open", mouth="shut", lift=0,
+             pack=False):
     """legs — сдвиг лап (ближняя и дальняя сзади, затем спереди), lift — высота прыжка."""
     frame = Frame()
     base = -lift
@@ -327,6 +368,8 @@ def standing(legs=(0, 0, 0, 0), bob=0, tail=TAIL_UP, eyes="open", mouth="shut", 
         frame.put(LEG_FAR, x + far, 28 + base)
         frame.put(LEG, x + near, 28 + base)
     frame.put(BODY, 8, 21 + bob + base)
+    if pack:
+        frame.put(PACK, 8, 14 + bob + base)
     frame.put(HEAD, 15, 9 + bob + base)
     face(frame, 15, 9 + bob + base, eyes, mouth)
     return frame
@@ -365,10 +408,105 @@ def studying(page, eyes):
 
 
 def pouncing(lift):
-    """Прыжок за курсором: передние лапы вытянуты вперёд."""
+    """Прыжок за бабочкой: передние лапы вытянуты вперёд."""
     frame = standing((-2, 1, 0, 0), tail=TAIL_SWAY, mouth="smile", lift=lift)
     for y in (24, 26):
         frame.put(PAW, 23, y - lift)
+    return frame
+
+
+def alert(up, bob=0, tail=TAIL_UP):
+    """Заметил курсор: вытянулся, уши торчком. up — смотрит вверх."""
+    frame = Frame()
+    if Style.stage == 3:
+        frame.put(TAIL_SWAY if tail is TAIL_UP else TAIL_UP, 5, 11)
+    frame.put(tail, 0, 15)
+    for x in (9, 18):
+        frame.put(LEG_FAR, x, 28)
+        frame.put(LEG, x, 28)
+    frame.put(BODY, 8, 21)
+    x, y = 15 - up, 9 - bob
+    frame.put(HEAD_ALERT, x, y - 2)
+    face(frame, x, y, "up" if up else "wide")
+    return frame
+
+
+def stalking(step, up):
+    """Крадётся: живот у самой земли, хвост стелется."""
+    frame = Frame()
+    if Style.stage == 3:
+        frame.put(TAIL_LOW if step % 2 else TAIL_LOW_FLICK, 2, 20)
+    frame.put(TAIL_LOW_FLICK if step % 2 else TAIL_LOW, 0, 24 if step % 2 else 25)
+    move = (-2, 0, 2, 0)[step]
+    for x, near in ((9, move), (18, -move)):
+        frame.put(LEG_FAR, x - near, 28)
+        frame.put(LEG, x + near, 28)
+    frame.put(BODY, 8, 23 + step % 2)
+    frame.put(HEAD, 15, 15 + step % 2 - 2 * up)
+    face(frame, 15, 15 + step % 2 - 2 * up, "up" if up else "wide")
+    return frame
+
+
+def poising(wiggle, up):
+    """Припал на передние лапы и виляет задом: сейчас прыгнет."""
+    frame = Frame()
+    if Style.stage == 3:
+        frame.put(TAIL_SWAY if wiggle > 0 else TAIL_UP, 5 + wiggle, 10)
+    frame.put(TAIL_UP if wiggle > 0 else TAIL_SWAY, wiggle, 13)
+    frame.put(LEG_FAR, 10, 28)
+    frame.put(LEG, 8, 28)
+    for column in range(len(BODY[0])):
+        frame.put([row[column] for row in BODY], 8 + wiggle + column, 20 + column * 4 // 15)
+    for dy in (-1, 0):
+        frame.put(PAW, 23 - dy, 29 + dy)
+    frame.put(HEAD, 15, 16 - 2 * up)
+    face(frame, 15, 16 - 2 * up, "up" if up else "wide")
+    return frame
+
+
+def leaping(slope, body, head, tail, hind, fore, eyes="wide", mouth="smile"):
+    """Прыжок «мышкуя». slope — насколько перед ниже зада, остальное — где что нарисовать."""
+    frame = Frame()
+    rows, x, y = tail
+    if Style.stage == 3:
+        frame.put(TAIL_SWAY if rows is TAIL_UP else TAIL_UP, x + 5, y)
+    frame.put(rows, x, y)
+    for x, y in hind:
+        frame.put(LEG, x, y)
+    for column in range(len(BODY[0])):
+        frame.put([row[column] for row in BODY], body[0] + column, body[1] + column * slope // 15)
+    for x, y in fore:
+        frame.put(["kook", "kook", "kbbk", "kbbk", "kkkk"] if slope > 0 else PAW, x, y)
+    frame.put(HEAD, *head)
+    face(frame, *head, eyes, mouth)
+    return frame
+
+
+def flopped(eyes, dust=(), lift=0):
+    """Плюхнулся на живот, лапы в стороны."""
+    frame = Frame()
+    if Style.stage == 3:
+        frame.put(TAIL_UP, 4, 15)
+    frame.put(TAIL_SWAY, 0, 18)
+    for x in (4, 25):
+        frame.put(["kkkkkk", "kbbook" if x < 9 else "koobbk", "kkkkkk"], x, 29)
+    frame.put(BODY, 7, 24)
+    frame.put(HEAD, 13, 18 - lift)
+    face(frame, 13, 18 - lift, eyes, "half")
+    for x, y in dust:
+        frame.put(PUFF, x, y)
+    return frame
+
+
+def lounging(eyes, tail=TAIL_WRAP, drop=0):
+    """Лёг, но голову не опустил."""
+    frame = Frame()
+    if Style.stage == 3:
+        frame.put(TAIL_UP, 3, 15)
+    frame.put(CURL, 3, 22)
+    frame.put(HEAD, 14, 13 + drop)
+    face(frame, 14, 13 + drop, eyes, "smile")
+    frame.put(tail, 3, 27)
     return frame
 
 
@@ -569,6 +707,78 @@ def effect(*marks):
     return frame
 
 
+def flop_effects():
+    puffs = [effect((PUFF, 0, 27), (mirrored(PUFF), 29, 27)), effect((PUFF, 0, 25), (mirrored(PUFF), 29, 25))]
+    return puffs + [effect()] * 3 + [effect((WHAT, 23, 1))] * 6 + [effect()]
+
+
+def hunt_effects():
+    """Знаки над головой, одинаковые у всех видов: рисунков столько же, сколько в сценах."""
+    bang = [effect(), *(effect((BANG, 21, y)) for y in (1, 0, 0, 0))]
+    spark = [
+        effect((SPARK, 1, 3), (STAR, 27, 6)), effect((STAR, 2, 4), (SPARK, 26, 2)),
+        effect((STAR, 5, 1), (STAR, 28, 9)), effect((SPARK, 0, 8), (STAR, 25, 1)),
+    ]
+    sigh = [effect()] * 4 + [effect((DOTS, 24, 4))] * 2
+    return {
+        "notice": bang * 2, "proud": spark * 4, "flop": flop_effects(), "watch": sigh * 2,
+    }
+
+
+COIN = [
+    "..kkkk..", ".kyyyyk.", "kywyyyYk", "kwyYYyYk", "kyyYYyYk", "kyyyyyYk", ".kYYYYk.", "..kkkk..",
+]
+CHEST = [  # сундучок дня: закрыт
+    ".kkkkkkkkkkkkkk.",
+    "kNNYNNNNNNNNYNNk",
+    "kNnYnnnnnnnnYnnk",
+    "knnYnnnnnnnnYnnk",
+    "kkkkkkkyykkkkkkk",
+    "kYYYYYYkkYYYYYYk",
+    "kNNYNNNyyNNNYNNk",
+    "knnYnnnnnnnnYnnk",
+    "knnYnnnnnnnnYnnk",
+    "kkkkkkkkkkkkkkkk",
+]
+CHEST_OPEN = [  # крышка откинута, внутри золото
+    ".kkkkkkkkkkkkkk.",
+    "knnYnnnnnnnnYnnk",
+    "kddYddddddddYddk",
+    "kkkkkkkkkkkkkkkk",
+    "kyywyyYyywyyyYyk",
+    "kYyyyYyyyyYywyyk",
+    "kkkkkkkkkkkkkkkk",
+    "kNNYNNNyyNNNYNNk",
+    "knnYnnnnnnnnYnnk",
+    "knnYnnnnnnnnYnnk",
+    "kkkkkkkkkkkkkkkk",
+]
+COIN_AT = 23, 24  # где монетка лежит в последних кадрах «find»: туда же программа кладёт настоящую
+
+
+def daily_effects():
+    """Сундук и монетка, одинаковые у всех видов."""
+    shut = [effect((CHEST, 8, 22)), effect((CHEST, 8, 22), (STAR, 26, 17)),
+            effect((CHEST, 8, 22)), effect((CHEST, 8, 22), (STAR, 3, 19))]
+    gold = [
+        effect((CHEST, 8, 21)), effect((CHEST_OPEN, 8, 21)),
+        effect((CHEST_OPEN, 8, 21), (COIN, 3, 12), (COIN, 21, 14)),
+        effect((CHEST_OPEN, 8, 21), (COIN, 0, 5), (COIN, 24, 7), (STAR, 14, 3)),
+        effect((CHEST_OPEN, 8, 21), (COIN, 0, 9), (COIN, 24, 11), (STAR, 4, 1), (STAR, 26, 2)),
+        *(effect((CHEST_OPEN, 8, 21), (STAR, x, y), (STAR, 28 - x, 12 - y))
+          for x, y in ((2, 9), (5, 2), (1, 6), (3, 11))),
+        effect((CHEST_OPEN, 8, 21)),
+    ]
+    return {"chest": shut, "treasure": gold}
+
+
+def coin_flight(path):
+    """Монетка вылетает по path и остаётся лежать ещё три кадра."""
+    return [effect((COIN, x, y)) for x, y in path] + [
+        effect((COIN, *COIN_AT)), effect((COIN, *COIN_AT), (STAR, 28, 19)), effect((COIN, *COIN_AT)),
+    ]
+
+
 CLOD = ["nN", "nn"]
 DROP = ["t"]
 BUTTERFLY_PATH = [  # левый верхний угол бабочки на каждом кадре
@@ -609,6 +819,12 @@ def build_effects():
             for _ in range(4)
             for clods in (((12, 17), (2, 8)), ((9, 11), (4, 27)), ((6, 7), (2, 29)), ((4, 6), (13, 16)))
         ] + [effect()] * 5,
+        "find": [effect()] * 2 + [
+            effect(*((CLOD, x, y) for x, y in clods))
+            for _ in range(3)
+            for clods in (((12, 17), (2, 8)), ((9, 11), (4, 27)), ((6, 7), (2, 29)), ((4, 6), (13, 16)))
+        ] + [effect((WHAT, 23, 2))] * 2 + coin_flight([(21, 17), (22, 8), (23, 5), (23, 12)]),
+        **daily_effects(),
         "sneeze": [effect()] * 7 + [
             effect((PUFF, 24, 26), (DROP, 28, 27)),
             effect((PUFF, 27, 27), (DROP, 24, 30), (DROP, 31, 26)),
@@ -622,6 +838,7 @@ def build_effects():
             effect((NOTE, 2, 3), (NOTES, 26, 4)), effect((NOTE, 1, 1), (NOTES, 27, 3)),
             effect((NOTES, 26, 2)), effect((NOTES, 27, 1)), effect((NOTES, 26, 0)),
         ],
+        **hunt_effects(),
     }
 
 
@@ -647,9 +864,70 @@ def build_states():
     "happy": ([
         happy(0, []), happy(3, [(3, 6)]), happy(5, [(3, 6), (9, 1)]), happy(3, [(9, 1)]),
     ], 130),
-    "catch": ([
-        standing(bob=2), standing(bob=2, tail=TAIL_SWAY), pouncing(3), pouncing(5),
-    ], 150),
+    # Монетка и сундук дня. Сами они нарисованы поверх, в build_effects.
+    "find": ([
+        standing(eyes="down"), standing(bob=1, eyes="down", tail=TAIL_SWAY),
+        *(digging(step % 2, min(step // 4 + 1, 3)) for step in range(12)),
+        digging(0, 3, "wide"), digging(0, 3, "wide"),
+        digging(1, 3, "wide", "open"), digging(0, 3, "wide", "open"),
+        standing(eyes="wide", mouth="open"), standing(eyes="wide", mouth="smile", tail=TAIL_SWAY),
+        standing(eyes="happy", mouth="smile"), standing(eyes="happy", mouth="smile", tail=TAIL_SWAY),
+        standing(eyes="happy", mouth="smile"),
+    ], 130),
+    "chest": ([
+        sitting("open", "smile"), sitting("happy", "smile", drop=-1), sitting("open", "smile"),
+        sitting("happy", "smile"),
+    ], 350),
+    "treasure": ([
+        sitting("wide"), sitting("wide", "open", drop=-1), sitting("stars", "open", drop=-2),
+        sitting("stars", "open", drop=-2), sitting("stars", "smile", drop=-1),
+        *(sitting("happy", "smile", drop=-(step % 2)) for step in range(5)),
+    ], 240),
+    # Игра с курсором. Где два взгляда, сначала все кадры «прямо», потом все «вверх».
+    "notice": ([
+        frame for up in (0, 1) for frame in (
+            standing(), alert(up, 2), alert(up, 1, TAIL_SWAY), alert(up, 1), alert(up, 1, TAIL_SWAY))
+    ], 200),
+    "stalk": ([stalking(step, up) for up in (0, 1) for step in range(4)], 150),
+    "poise": ([poising(wiggle, up) for up in (0, 1) for wiggle in (1, -1) * 4], 120),
+    "catch": ([  # взлетает, переламывается в воздухе и ныряет носом вниз
+        leaping(-6, (8, 23), (15, 7), (TAIL_LOW, 0, 24), ((8, 28), (12, 28)), ((23, 20), (24, 23))),
+        leaping(-5, (8, 22), (16, 6), (TAIL_LOW, 0, 23), ((5, 27), (9, 28)), ((25, 18), (25, 21))),
+        leaping(0, (8, 18), (16, 8), (TAIL_SWAY, 0, 11), ((6, 25), (10, 26)), ((25, 21), (24, 24))),
+        leaping(5, (7, 14), (16, 13), (TAIL_UP, 0, 6), ((6, 21), (9, 22)), ((20, 26), (24, 26))),
+        leaping(8, (7, 11), (15, 16), (TAIL_UP, 1, 2), ((6, 18), (9, 19)), ((18, 27), (23, 27))),
+        leaping(9, (7, 12), (15, 18), (TAIL_SWAY, 1, 3), ((6, 20), (9, 21)), ((18, 27), (23, 27))),
+        leaping(7, (7, 16), (15, 18), (TAIL_UP, 0, 8), ((7, 26), (10, 27)), ((18, 27), (23, 27)), "closed"),
+        leaping(6, (7, 18), (15, 18), (TAIL_SWAY, 0, 10), ((8, 27), (11, 27)), ((18, 27), (23, 27)), "closed"),
+    ], 100),
+    "proud": ([
+        sitting(eyes, "smile", drop=drop, tail=tail)
+        for look in ("open", "up") for eyes, drop, tail in (
+            ("happy", 0, TAIL_DOWN), ("happy", -1, TAIL_SWAY), ("happy", 0, TAIL_DOWN),
+            ("happy", -1, TAIL_SWAY), (look, 0, TAIL_DOWN), (look, 0, TAIL_SWAY),
+            ("happy", 0, TAIL_DOWN), ("happy", -1, TAIL_SWAY))
+    ], 250),
+    "flop": ([
+        flopped("closed"), flopped("closed"), flopped("closed"), flopped("closed", lift=1),
+        flopped("open", lift=2), sitting("wide"), sitting("wide", tail=TAIL_SWAY), sitting("wide"),
+        sitting("wide", tail=TAIL_SWAY), sitting("wide"), sitting("wide", tail=TAIL_SWAY),
+        sitting("closed", drop=1),
+    ], 200),
+    "watch": ([
+        frame for look in ("wide", "up") for frame in (
+            sitting(look), sitting(look, tail=TAIL_SWAY), sitting(look),
+            sitting(look, tail=TAIL_SWAY), sitting("closed", drop=1), sitting("down", drop=1))
+    ], 300),
+    "lounge": ([
+        frame for look in ("open", "up") for frame in (
+            lounging(look), lounging(look), lounging("closed"), lounging(look),
+            lounging("happy", drop=1), lounging("happy", drop=1), lounging("happy"))
+    ], 400),
+    "hike": ([
+        standing((-2, 2, -2, 2), mouth="smile", pack=True), standing(bob=-1, mouth="smile", pack=True),
+        standing((2, -2, 2, -2), tail=TAIL_SWAY, mouth="smile", pack=True),
+        standing(bob=-1, tail=TAIL_SWAY, mouth="smile", pack=True),
+    ], 130),
     "stretch": ([
         standing(), stretching(2, "open"), stretching(4), stretching(4, mouth="half"),
         stretching(4, mouth="open"), stretching(4, mouth="half"), stretching(2), standing(),
@@ -710,12 +988,31 @@ def build_states():
 
 
 # Кадры, которые программа показывает зеркально: так он кружится, а вещи остаются на месте.
-TURNED = {"tail": [index for index in range(2, 22) if index % 8 in (2, 3, 4, 5)]}
-POSES = {"hang": 5, "hang_dizzy": 5}  # сколько наклонов лежит в полоске друг за другом
+TURNED = {
+    "tail": [index for index in range(2, 22) if index % 8 in (2, 3, 4, 5)],
+    "flop": [7, 8],  # оглядывается
+}
+POSES = {  # сколько поз (наклонов или взглядов) лежит в полоске друг за другом
+    "hang": 5, "hang_dizzy": 5, "notice": 2, "stalk": 2, "poise": 2, "proud": 2, "watch": 2,
+    "lounge": 2,
+}
+
+
+def wanted(redraw, name):
+    """redraw — None (только недостающие), [] (перерисовать всё) или имена состояний."""
+    return redraw is not None and (not redraw or name.removesuffix("_over") in redraw)
+
+
+def old_states(path, redraw):
+    """Описания готовых рисунков: их мог поправить человек."""
+    if not path.exists():
+        return {}
+    states = json.loads(path.read_text(encoding="utf-8"))["states"]
+    return {name: info for name, info in states.items() if not wanted(redraw, name)}
 
 
 def save_strip(path, frames, redraw):
-    if path.exists() and not redraw:
+    if path.exists() and not wanted(redraw, path.stem):
         return  # рисунок мог поправить человек
     strip = QImage(SIZE * len(frames), SIZE, QImage.Format.Format_ARGB32)
     strip.fill(0)
@@ -742,7 +1039,7 @@ def save_strips(folder, redraw):
     return meta
 
 
-def main(redraw=False):
+def main(redraw=None):
     states = save_strips(OUT, redraw)
     for name, frames in build_effects().items():
         save_strip(OUT / f"{name}_over.png", frames, redraw)
@@ -754,13 +1051,12 @@ def main(redraw=False):
                 Style.colors["b"] = dark
             save_strips(OUT / f"{skill}_{Style.stage}", redraw)
     path = OUT / "animations.json"
-    if path.exists() and not redraw:
-        states |= json.loads(path.read_text(encoding="utf-8"))["states"]
+    states |= old_states(path, redraw)
     meta = {"frame_size": SIZE, "head_base": HEAD_BASE, "states": states}
     path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Рисует спрайты лисёнка")
-    parser.add_argument("--redraw", action="store_true", help="перерисовать и готовые рисунки")
+    parser.add_argument("--redraw", nargs="*", metavar="состояние", help="перерисовать и готовые")
     main(parser.parse_args().redraw)

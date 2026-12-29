@@ -17,7 +17,6 @@ class State(str, Enum):
     YAWN = "yawn"
     HAPPY = "happy"
     SAD = "sad"
-    CATCH = "catch"
     STRETCH = "stretch"
     HANG = "hang"  # держат за шкирку
     HANG_DIZZY = "hang_dizzy"  # держат после тряски
@@ -31,12 +30,33 @@ class State(str, Enum):
     SNEEZE = "sneeze"
     BUTTERFLY = "butterfly"
     MUSIC = "music"  # качает головой в наушниках
+    # Игра с курсором, по порядку.
+    NOTICE = "notice"  # заметил: уши вверх, знак над головой
+    STALK = "stalk"  # крадётся
+    POISE = "poise"  # припал к земле перед прыжком
+    CATCH = "catch"  # прыгает, а панда тянется лапой
+    PROUD = "proud"  # поймал и доволен
+    FLOP = "flop"  # промахнулся, плюхнулся и оглядывается
+    WATCH = "watch"  # курсор ушёл: провожает взглядом
+    LOUNGE = "lounge"  # передумал и лёг
+    HIKE = "hike"  # идёт с рюкзачком
+    FIND = "find"  # выкапывает монетку, у каждого вида по-своему
+    CHEST = "chest"  # сидит с сундуком и ждёт, когда на него нажмут
+    TREASURE = "treasure"  # сундук открылся
 
 
 # Ответы на прикосновения: доигрываются до конца, другие занятия их не обрывают.
 REACTIONS = {State.SHAKE, State.DIZZY, State.PETTED, State.GRUMBLE}
 # Занятия от скуки: их, наоборот, прерывает что угодно.
-AMUSEMENTS = {State.TAIL, State.DIG, State.SNEEZE, State.BUTTERFLY, State.MUSIC}
+AMUSEMENTS = {State.TAIL, State.DIG, State.SNEEZE, State.BUTTERFLY, State.MUSIC, State.FIND}
+ROOMY = {State.BUTTERFLY, State.FIND}  # нужно место впереди: пробежать или положить монетку
+# Сцены игры с курсором. В GAZING рисунков два: смотрит прямо и смотрит вверх.
+GAZING = {State.NOTICE, State.STALK, State.POISE, State.PROUD, State.WATCH, State.LOUNGE}
+HUNT = GAZING | {State.CATCH, State.FLOP}
+GAP = 0.65  # ближе к курсору сам не подходит, чтобы не попасть под щелчок; в размерах питомца
+UP = 1.1  # курсор выше стольких размеров — смотрит вверх
+FLIGHT = 0.85  # какую долю прыжка он в воздухе
+LEAVE_TIME = 40.0  # дольше до края экрана не идёт: просто пропадает
 
 
 class Motion(Enum):
@@ -60,8 +80,25 @@ class PetConfig:
     yawn_time: float = 1.7
     happy_time: float = 2.1
     stretch_time: float = 2.8
-    catch_time: float = 3.0
     chase_speed: float = 200.0
+    # Игра с курсором. Времена равны рисункам, расстояния — в размерах питомца.
+    notice_time: float = 1.0
+    stalk_speed: float = 95.0
+    stalk_time: float = 4.5  # дольше не крадётся
+    poise_time: float = 0.96
+    catch_time: float = 0.8
+    catch_from: float = 1.9  # с какого расстояния прыгает
+    catch_height: float = 0.95  # 0 — не прыгает, а тянется лапой
+    catch_luck: float = 0.6  # как часто ловит, если курсор не убежал
+    again_chance: float = 0.25  # как часто после промаха пробует ещё раз
+    patience: int = 0  # сколько раз ещё выждет перед броском, если курсор пока не достать
+    lazy_chance: float = 0.05  # как часто вместо охоты ложится
+    proud_time: float = 2.0
+    flop_time: float = 2.4
+    watch_time: float = 1.8
+    lounge_time: float = 2.8
+    lose_distance: float = 7.0  # курсор дальше этого — убежал
+    hike_speed: float = 105.0
     run_in_time: float = 1.5  # вбегает на другой монитор с chase_speed
     shake_time: float = 0.88
     petted_time: float = 1.8  # столько ещё жмурится, когда гладить перестали
@@ -81,6 +118,9 @@ class PetConfig:
     butterfly_run: tuple = (0.7, 3.08)  # с какой по какую секунду бежит за бабочкой
     butterfly_speed: float = 60.0
     music_time: float = 5.76
+    find_time: float = 2.99
+    chest_time: float = 45.0  # столько сидит с сундуком, потом принесёт его ещё раз
+    treasure_time: float = 2.4
     turn_pause: float = 0.35  # на весу разворачивается не чаще, иначе при тряске мельтешит
 
 
@@ -95,8 +135,18 @@ class _Jump:
     elapsed: float = 0.0
 
 
+@dataclass(frozen=True)
+class Prey:
+    """Курсор, на который охотится питомец. size — рост питомца в пикселях."""
+
+    x: float
+    y: float
+    size: float
+    ceiling: float = -math.inf  # верх монитора: выше не прыгает
+
+
 class Pet:
-    """x — середина лап, y — линия, на которой они стоят."""
+    """x — середина лап, y — линия, на которой они стоят, lift — высота прыжка за курсором."""
 
     def __init__(self, x, y, config=None, rng=None, naps=None):
         self.config = config or PetConfig()
@@ -114,7 +164,14 @@ class Pet:
         self._jump = None
         self._time_left = 0.0
         self._speed = self.config.walk_speed
-        self._aim = None  # за чем бежит: x и расстояние, ближе которого не подходит
+        self.lift = 0.0
+        self._prey = None  # курсор, пока идёт игра с ним
+        self._gaze = 0  # 1 — курсор высоко
+        self._leap = 0.0  # откуда прыгнул
+        self._tries = 0  # сколько раз уже прыгал в этой игре
+        self._exit = None  # уходит в поход: x, за которым его уже не видно, и сторона
+        self._leaving = 0.0  # сколько секунд уходит
+        self._inside = None  # возвращается: до какого x идёт
         self._high = None  # только что отпустили: выше скольких пикселей полетит
         self._dizzy = 0.0  # сколько секунд ещё кружится голова
         self._sleepy = False  # его разбудили, скоро досыпать
@@ -122,6 +179,9 @@ class Pet:
         self._hand_x = 0.0  # где была рука в прошлый раз
         self._since_turn = 0.0
         self._half = 0.0  # половина ширины рисунка, чтобы не копать за краем
+        self._waits = 0  # сколько раз уже выждал
+        self._paw = False  # дотянулся лапой до курсора
+        self.found = False  # только что выкопал монетку
         self._plan = None  # занятие, ради которого он сначала отходит от края
         self._awake = 0.0  # сколько секунд не спал
         self._nap_luck = self.rng.random()
@@ -139,12 +199,32 @@ class Pet:
         if self.motion is Motion.DRAG:
             return bool(self._swing or self._swing_speed) or self.x != self._hand_x
         return self.motion is Motion.GROUND and self.state in (
-            State.WALK, State.CATCH, State.BUTTERFLY,
+            State.WALK, State.CATCH, State.BUTTERFLY, State.STALK, State.HIKE,
         )
+
+    @property
+    def hunting(self):
+        """Играет с курсором."""
+        return self.state in HUNT
+
+    @property
+    def leaving(self):
+        """Собрался в поход, но ещё на экране."""
+        return self._exit is not None
+
+    @property
+    def gone(self):
+        """Ушёл за край экрана."""
+        if self._exit is None:
+            return False
+        x, side = self._exit
+        return (self.x - x) * side >= 0 or self._leaving > LEAVE_TIME
 
     @property
     def pose(self):
         """Наклон на весу от 0 до 4: 2 — висит прямо, больше — лапы вынесло вперёд."""
+        if self.state in GAZING:
+            return self._gaze
         if self.motion is not Motion.DRAG:
             return 2 if self.state in (State.HANG, State.HANG_DIZZY) else 0
         return 2 + round(max(-1.0, min(self._swing, 1.0)) * 2) * self.facing
@@ -157,6 +237,12 @@ class Pet:
                 self._start_fall()
             return
         if self.motion is not Motion.GROUND or self.platform in self.platforms:
+            return
+        if self._inside is not None:  # он ещё за краем экрана, под ним пола нет
+            floors = [p for p in self.platforms if p.id == FLOOR_ID]
+            if floors:
+                self.platform = min(floors, key=self._floor_distance)
+                self.y = float(self.platform.y)
             return
         old = self.platform
         # Полы мониторов друг над другом: остаёмся на своём.
@@ -179,12 +265,19 @@ class Pet:
     def force(self, state):
         """Закрепляет состояние (учёба, грусть). None возвращает обычное поведение."""
         self.forced_state = state
-        if self.motion is Motion.GROUND and self.state not in REACTIONS:
-            self._enter(state or State.STAND)
+        if self.motion is Motion.GROUND and self.state not in REACTIONS | {State.HIKE}:
+            self._enter(self._rest)
+
+    @property
+    def _rest(self):
+        """К чему возвращается, когда закончил с остальным."""
+        return State.HIKE if self._exit else self.forced_state or State.STAND
 
     def cheer(self):
         """Короткая радость, например от клика."""
-        if self.motion is Motion.GROUND and self.state not in (State.SHAKE, State.DIZZY):
+        if self.motion is Motion.GROUND and self.state not in (
+            State.SHAKE, State.DIZZY, State.HIKE, State.TREASURE,
+        ):
             self._enter(State.HAPPY)
 
     def poke(self):
@@ -199,7 +292,9 @@ class Pet:
 
     def stroke(self):
         """Его гладят. Возвращает новое состояние или None, если ничего не изменилось."""
-        if self.motion is not Motion.GROUND:
+        if self.motion is not Motion.GROUND or self.state in (
+            State.HIKE, State.CHEST, State.TREASURE,
+        ):
             return None
         if self.state is State.PETTED:
             self._time_left = self.config.petted_time
@@ -221,30 +316,43 @@ class Pet:
 
     def yawn(self):
         """Зевает и засыпает, если не занят."""
-        free = not self.forced_state and self.state not in REACTIONS
+        free = not self.forced_state and self.state not in REACTIONS | {State.HIKE}
         if self.motion is Motion.GROUND and free:
             self._enter(State.YAWN)
 
     def stretch(self):
         """False, если сейчас не получится: падает, прыгает, его несут или только что трогали."""
-        if self.motion is not Motion.GROUND or self.state in REACTIONS:
+        if self.motion is not Motion.GROUND or self.state in REACTIONS | {State.HIKE}:
             return False
         self._enter(State.STRETCH)
         return True
 
-    def play(self, x, gap):
-        """Начинает ловить курсор. False, если занят."""
-        if self.motion is not Motion.GROUND or self.busy:
+    def play(self, prey, may_leave_book=False):
+        """Замечает курсор и начинает охоту. False, если занят."""
+        reading = self.state is State.STUDY and self.forced_state is State.STUDY
+        if self.motion is not Motion.GROUND or self._plan:
             return False
-        self._enter(State.CATCH)
-        self.aim(x, gap)
+        if self.busy and not (reading and may_leave_book):
+            return False
+        self._prey, self._tries = prey, 0
+        self._look_at(prey)
+        self._enter(State.NOTICE)
         return True
+
+    def aim(self, prey):
+        """Где курсор сейчас. None — его не видно или он на другом мониторе."""
+        self._prey = prey
+
+    def touches(self, prey):
+        """Курсор навели на самого питомца."""
+        bottom = self.y - self.lift
+        return abs(prey.x - self.x) <= prey.size / 2 and bottom - prey.size <= prey.y <= bottom
 
     def calm(self):
         """Перестаёт ловить курсор или бросает занятие от скуки. False, если был занят другим."""
-        if self.state is not State.CATCH and self.state not in AMUSEMENTS and not self._plan:
+        if not self.hunting and self.state not in AMUSEMENTS and not self._plan:
             return False
-        self._enter(self.forced_state or State.STAND)
+        self._enter(self._rest)
         return True
 
     def amuse(self, state, half):
@@ -268,8 +376,24 @@ class Pet:
             self._begin(state)
         return True
 
+    def offer_chest(self, may_leave_book=False):
+        """Садится с сундуком. False, если занят."""
+        reading = self.state is State.STUDY and self.forced_state is State.STUDY and may_leave_book
+        idle = self.state in (State.STAND, State.WALK) and not self.forced_state
+        if self.motion is not Motion.GROUND or self._plan or not (idle or reading):
+            return False
+        self._enter(State.CHEST)
+        return True
+
+    def open_chest(self):
+        """Сундук открыли. Если питомец сидел с ним, крышка откидывается, иначе он просто рад."""
+        if self.state is State.CHEST:
+            self._enter(State.TREASURE)
+        else:
+            self.cheer()
+
     def _begin(self, state):
-        if state is State.BUTTERFLY:  # бабочка улетает туда, где больше места
+        if state in ROOMY:  # бабочка улетает туда, где больше места
             self.facing = 1 if self._ahead(1) >= self._ahead(-1) else -1
         self._enter(state)
 
@@ -281,9 +405,9 @@ class Pet:
         """Ближайшее место для занятия: x или None, если поверхность слишком узкая."""
         if self.platform is None:
             return None
-        if state not in (State.DIG, State.BUTTERFLY):
+        if state is not State.DIG and state not in ROOMY:
             return self.x
-        run = 2 * half if state is State.BUTTERFLY else 0  # пробежать хотя бы свой рост
+        run = 2 * half if state in ROOMY else 0  # пробежать хотя бы свой рост
         left, right = self.platform.left + half, self.platform.right - half
         if right - left < run:
             return None
@@ -301,6 +425,7 @@ class Pet:
         """Появляется на полу у края монитора и вбегает внутрь."""
         self.platforms = list(platforms)
         self.x, self.y = float(x), float(y)
+        self.lift, self._inside = 0.0, None
         self._dizzy, self._sleepy = 0.0, False
         floors = [p for p in self.platforms if p.id == FLOOR_ID]
         self._land(min(floors, key=self._floor_distance))
@@ -309,10 +434,46 @@ class Pet:
         self._time_left = self.config.run_in_time
         self._speed = self.config.chase_speed
 
-    def aim(self, x, gap):
-        self._aim = x, gap
+    # --- поход ------------------------------------------------------------
+
+    def leave(self, x, side):
+        """Уходит за край экрана. x — где его уже не видно, side — 1 вправо, -1 влево."""
+        self._exit, self._leaving = (x, side), 0.0
+        if self.motion is Motion.GROUND:
+            self._enter(State.HIKE)
+
+    def stay(self):
+        """Передумал уходить."""
+        self._exit = None
+        if self.state is State.HIKE:
+            self._enter(self._rest)
+
+    def come_in(self, platforms, x, y, side, inside):
+        """Входит с похода из-за края: x — начало, side — куда идёт, inside — до какого места."""
+        self._exit = None
+        self.run_in(platforms, x, y, side)
+        self.x, self._inside = float(x), float(inside)
+        self._enter(State.HIKE)
+
+    def _hike(self, dt):
+        """Шаг с рюкзачком. С окна спускается на пол, а край экрана его не останавливает."""
+        self._leaving += dt
+        if self._inside is not None:
+            self.x += self.facing * self.config.hike_speed * dt
+            if (self.x - self._inside) * self.facing >= 0:
+                self._inside = None
+                self._enter(self.forced_state or State.HAPPY)
+            return
+        if self._exit is None:
+            self._enter(self._rest)
+            return
+        self.facing = self._exit[1]
+        self.x += self.facing * self.config.hike_speed * dt
+        if self.platform.id != FLOOR_ID and not self.platform.holds(self.x):
+            self._start_fall()
 
     def grab(self):
+        self.lift, self._inside = 0.0, None
         self.motion = Motion.DRAG
         self.platform = None
         self._jump = None
@@ -370,6 +531,9 @@ class Pet:
     # --- движение -------------------------------------------------------
 
     def _start_fall(self):
+        self.y -= self.lift  # сорвался посреди прыжка за курсором
+        self.lift = 0.0
+        self._prey = None
         self.motion = Motion.FALL
         self.platform = None
         self._jump = None
@@ -393,8 +557,8 @@ class Pet:
             self._time_left, self._dizzy = self._dizzy, 0.0
         elif state:
             self._enter(state)
-        elif self.forced_state:
-            self._enter(self.forced_state)
+        elif self._rest is not State.STAND:
+            self._enter(self._rest)
         else:
             self._enter(State.GRUMBLE if self._sleepy else State.STAND)
 
@@ -465,7 +629,12 @@ class Pet:
     # --- поведение на поверхности ---------------------------------------
 
     def _enter(self, state):
+        if self.lift and self.motion is Motion.GROUND:  # прыжок оборвали в воздухе
+            self._start_fall()
+            return
         config = self.config
+        if state not in HUNT:
+            self._prey = None
         self.state = state
         self._plan = None
         self._speed = config.walk_speed
@@ -486,14 +655,17 @@ class Pet:
             self._time_left = config.stretch_time
         elif state is State.CATCH:
             self._time_left = config.catch_time
-            self._aim = None
+            self._leap = self.x
+            self._paw = False
+            self._waits = 0
+            self._tries += 1
         elif state is State.SHAKE:
             self._time_left = config.shake_time
         elif state is State.PETTED:
             self._time_left = config.petted_time
         elif state is State.GRUMBLE:
             self._time_left = config.grumble_time
-        elif state in AMUSEMENTS:
+        elif state in AMUSEMENTS | HUNT | {State.CHEST, State.TREASURE}:
             self._time_left = getattr(config, f"{state.value}_time")
         else:
             self._time_left = math.inf
@@ -506,12 +678,16 @@ class Pet:
             self._awake += dt
         if self.state is State.WALK and not self._walk(dt):
             return
-        if self.state is State.CATCH:
-            self._chase(dt)
+        if self.state is State.HIKE:
+            self._hike(dt)
+            return
+        if self.hunting:
+            if self._hunt(dt):
+                return
         elif self.state is State.BUTTERFLY:
             self._flutter(dt)
         # Окно под ним могли сделать уже.
-        if self.state in (State.DIG, State.BUTTERFLY) and self.room(self._half) < 0:
+        if (self.state is State.DIG or self.state in ROOMY) and self.room(self._half) < 0:
             self.calm()
             return
         self._time_left -= dt
@@ -520,12 +696,15 @@ class Pet:
 
     def _choose_next(self):
         previous = self.state
+        self.found = previous is State.FIND
         if previous is State.DIZZY:
             self._enter(State.SHAKE)
         elif previous is State.SHAKE:
             self._recover()
-        elif self.forced_state:
-            self._enter(self.forced_state)
+        elif self.hunting:
+            self._enter(self._after_hunt(previous))
+        elif self._rest is not State.STAND:
+            self._enter(self._rest)
         elif previous in (State.YAWN, State.GRUMBLE):
             self._enter(State.SLEEP)
         elif previous is not State.STAND:
@@ -569,20 +748,99 @@ class Pet:
             self.x = float(target)
             self._begin(self._plan)
 
-    def _chase(self, dt):
-        """Бежит к курсору, но не уходит с поверхности."""
-        if self._aim is None:
+    def _look_at(self, prey):
+        across = prey.x - self.x
+        if abs(across) > 0.15 * prey.size:  # над самой головой не мельтешит
+            self.facing = 1 if across > 0 else -1
+        self._gaze = int(self.y - prey.y > UP * prey.size)
+
+    def _hunt(self, dt):
+        """Шаг игры с курсором. True — сцена уже сменилась."""
+        prey, state = self._prey, self.state
+        if state is State.CATCH:
+            self._spring(dt)
+            return False
+        if prey is not None and state is not State.FLOP:
+            self._look_at(prey)
+        if state in (State.NOTICE, State.STALK, State.POISE) and self._lost(prey):
+            self._enter(State.WATCH)
+            return True
+        if state is State.STALK and self._creep(dt):
+            self._enter(State.POISE)
+            return True
+        return False
+
+    def _lost(self, prey):
+        if prey is None:
+            return True
+        far = self.config.lose_distance * prey.size
+        return abs(prey.x - self.x) > far or not -prey.size < self.y - prey.y < far
+
+    def _creep(self, dt):
+        """Крадётся к курсору, но не уходит с поверхности. True — дальше только прыгать."""
+        prey = self._prey
+        left = abs(prey.x - self.x) - self.config.catch_from * prey.size
+        room = self._ahead(self.facing) - self._margin(self.platform)
+        step = min(self.config.stalk_speed * dt, left, room)
+        if step > 0:
+            self.x += self.facing * step
+        return min(left, room) <= self.config.stalk_speed * dt
+
+    def _spring(self, dt):
+        """Прыжок по дуге рядом с курсором: окно питомца под курсор не попадает."""
+        prey, config = self._prey, self.config
+        if prey is None:
             return
-        x, gap = self._aim
-        distance = x - self.x
-        if abs(distance) >= 1:
-            self.facing = 1 if distance > 0 else -1
-        step = min(max(abs(distance) - gap, 0.0), self.config.chase_speed * dt)
+        if not config.catch_height:
+            self._paw = self._paw or self._reached(prey)
+            return
+        done = min((1 - (self._time_left - dt) / config.catch_time) / FLIGHT, 1.0)
+        side, gap = self.facing, GAP * prey.size
         margin = self._margin(self.platform)
-        left, right = self.platform.left + margin, self.platform.right - margin
-        target = min(max(self.x + self.facing * step, left), right)
-        if (target - self.x) * self.facing > 0:  # у самого края назад не отскакивает
-            self.x = float(target)
+        limit = prey.x - side * gap
+        target = min(max(limit, self.platform.left + margin), self.platform.right - margin)
+        if (target - self._leap) * side < 0:  # ближе уже некуда
+            target = self._leap
+        x = self._leap + (target - self._leap) * done
+        high = 4 * done * (1 - done) * config.catch_height * prey.size
+        high = min(high, self.y - prey.size - prey.ceiling)
+        if abs(prey.x - x) < gap:  # курсор придвинули к нему самому
+            if prey.y < self.y - prey.size:  # он над головой: не задеть его в прыжке
+                high = min(high, self.y - prey.size - prey.y - 0.15 * prey.size)
+            elif self.lift:  # он под лапами: приземлиться рядом
+                x = min(max(limit, self.platform.left), self.platform.right)
+        self.x, self.lift = float(x), max(float(high), 0.0) if done < 1 else 0.0
+
+    def _after_hunt(self, previous):
+        """Что дальше, когда сцена закончилась сама."""
+        config, prey, luck = self.config, self._prey, self.rng.random()
+        if previous is State.NOTICE:
+            if luck < config.lazy_chance:
+                return State.LOUNGE
+            near = abs(prey.x - self.x) <= config.catch_from * prey.size
+            return State.POISE if near else State.STALK
+        if previous is State.STALK:  # не догнал; тот, кто не прыгает, и пробовать не станет
+            return State.POISE if config.catch_height else State.LOUNGE
+        if previous is State.POISE:
+            if self._waits < config.patience and not self._reached(prey):
+                self._waits += 1
+                near = abs(prey.x - self.x) <= config.catch_from * prey.size
+                return State.POISE if near else State.STALK
+            return State.CATCH
+        if previous is State.CATCH:
+            caught = self._paw or self._reached(prey)
+            return State.PROUD if caught and luck < config.catch_luck else State.FLOP
+        if previous is State.FLOP and not self._lost(prey):
+            if self._tries < 3 and luck < config.again_chance:
+                return State.NOTICE
+        return self._rest
+
+    def _reached(self, prey):
+        if prey is None:
+            return False
+        near = abs(prey.x - self.x) <= (GAP + 0.45) * prey.size
+        up = (self.y - prey.y) / prey.size
+        return near and -0.5 <= up <= 1.4 + self.config.catch_height
 
     def _flutter(self, dt):
         """Бежит за бабочкой, но останавливается там, где рисунок дошёл бы до края."""

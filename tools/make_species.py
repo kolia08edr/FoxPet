@@ -4,7 +4,8 @@
 Голова у всех 16x14 точек, и глаза на одном месте, поэтому вещи подходят каждому.
 
 Запуск: .venv\\Scripts\\python.exe tools\\make_species.py
-Готовые рисунки не трогает, дорисовывает только недостающие. Ключ --redraw перерисовывает все.
+Готовые рисунки не трогает, дорисовывает только недостающие. Ключ --redraw перерисовывает все,
+а --redraw catch stalk — только эти состояния.
 """
 
 import argparse
@@ -19,7 +20,8 @@ sys.path.insert(0, str(ROOT))
 
 from tools import make_sprites as fox
 from tools.make_sprites import (
-    ACCENTS, BOOK, BUTTERFLY, HEAD_BASE, PALETTE, SIZE, Frame, Style, effect, mirrored,
+    ACCENTS, BOOK, BUTTERFLY, HEAD_BASE, PACK, PALETTE, SIZE, Frame, Style, effect, mirrored,
+    old_states, wanted,
 )
 
 OUT = ROOT / "assets" / "species"
@@ -60,6 +62,21 @@ def columns(frame, rows, x, y, shift):
         frame.put([row[column] for row in rows], x + column, y + shift(column))
 
 
+def chest_states(sit):
+    """Сидит с сундуком дня и радуется, когда его открыли."""
+    return {
+        "chest": ([
+            sit("open", "smile"), sit("happy", "smile", drop=-1), sit("open", "smile"),
+            sit("happy", "smile"),
+        ], 350),
+        "treasure": ([
+            sit("wide"), sit("wide", "open", drop=-1), sit("stars", "open", drop=-2),
+            sit("stars", "open", drop=-2), sit("stars", "smile", drop=-1),
+            *(sit("happy", "smile", drop=-(step % 2)) for step in range(5)),
+        ], 240),
+    }
+
+
 class Cat:
     """Серый полосатый котёнок: острые уши, усы, длинный тонкий хвост."""
 
@@ -85,6 +102,9 @@ class Cat:
         "..kkddddddddkk..",
         "....kkkkkkkk....",
     ]
+    HEAD_ALERT = [  # уши торчком: на две строки выше
+        ".kk..........kk.", ".kok........kok.", ".kok........kok.", ".koek......keok.",
+    ] + HEAD[2:]
     HEAD_SAD = [
         "................",
         "................",
@@ -171,9 +191,11 @@ class Cat:
             rope(frame, [(11, 28), (6, 27), (4, 22), (6 - 2 * sway, 18)])
         rope(frame, [(11, 29), (4, 29), (2, 26), (3 + sway, 23)])
 
-    def head(self, frame, x, y, eyes="open", mouth="shut", sad=False):
+    def head(self, frame, x, y, eyes="open", mouth="shut", sad=False, alert=False):
         frame.head = (x, y)
         frame.put(self.HEAD_SAD if sad else self.HEAD, x, y)
+        if alert:
+            frame.put(self.HEAD_ALERT, x, y - 2)
         for side in (x - 2, x + 16):  # усы
             frame.put(["kk"], side, y + 9)
             frame.put(["kk"], side, y + 11)
@@ -182,6 +204,7 @@ class Cat:
         left, right = x + 4, x + 11
         looks = {
             "open": (["Gk", "Gk", "kk"], 0, 6), "wide": (["kkk", "kGk", "kkk"], -1, 6),
+            "up": (["kGk", "kGk", "kkk", "kkk"], -1, 4),
             "down": (["kk", "Gk"], 0, 8), "closed": (["kkk"], -1, 8),
             "happy": ([".k.", "k.k"], -1, 7), "stars": (["kykk", "yyyk", "kykk"], -1, 6),
             "grumpy": (["kk.", ".kk", ".Gk"], -1, 6),
@@ -205,12 +228,14 @@ class Cat:
     # --- позы -----------------------------------------------------------
 
     def stand(self, moves=(0, 0, 0, 0), bob=0, sway=0, eyes="open", mouth="shut", lift=0,
-              nod=(0, 0), dx=0):
+              nod=(0, 0), dx=0, alert=False, pack=False):
         frame = Frame()
         self.tails(frame, sway, dx, bob - lift)
         self.legs(frame, moves, -lift, dx)
         frame.put(self.BODY, 8 + dx, 21 + bob - lift)
-        self.head(frame, 15 + nod[0] + dx, 9 + nod[1] + bob - lift, eyes, mouth)
+        if pack:
+            frame.put(PACK, 8 + dx, 14 + bob - lift)
+        self.head(frame, 15 + nod[0] + dx, 9 + nod[1] + bob - lift, eyes, mouth, alert=alert)
         return frame
 
     def run(self, step):
@@ -259,6 +284,53 @@ class Cat:
         self.legs(frame, (-1, 0, 1, 1))
         frame.put(self.BODY, 8 - wiggle, 23)
         self.head(frame, 15, 15, "wide")
+        return frame
+
+    def creep(self, step, up):
+        """Стелется по земле, лопатки ходят, кончик хвоста дёргается."""
+        frame = Frame()
+        if Style.stage == 3:
+            rope(frame, [(9, 24), (5, 23), (2, 20 + step % 2)])
+        rope(frame, [(9, 26), (4, 27), (1, 27 - 3 * (step % 2))])
+        move = (-3, 0, 3, 0)[step]
+        self.legs(frame, (move, -move, -move, move))
+        columns(frame, self.BODY, 8, 23, lambda c: -(1 if (c < 7) == (step < 2) else 0))
+        self.head(frame, 15, 16 - 2 * up, "up" if up else "wide")
+        return frame
+
+    def poise(self, wiggle, up):
+        """Зад вверх и из стороны в сторону, грудь на земле."""
+        frame = Frame()
+        self.tails(frame, 1 + (wiggle > 0), wiggle, -1)
+        frame.put(self.LEG_FAR, 11, 28)
+        frame.put(self.LEG, 9, 28)
+        columns(frame, self.BODY, 8 + wiggle, 20, lambda c: c * 5 // 15)
+        for dy in (-1, 0):
+            frame.put(["kkkkkkk", "ooobbbk", "kkkkkkk"], 23 - dy, 29 + dy)
+        self.head(frame, 15, 16 - 2 * up, "up" if up else "wide")
+        return frame
+
+    def spring(self, slope, y, head, reach, hind):
+        """Длинный низкий прыжок: вытянулся в струнку, лапы вперёд."""
+        frame = Frame()
+        if Style.stage == 3:
+            rope(frame, [(9, y + 3), (5, y + 1), (2, y + 3)])
+        rope(frame, [(9, y + 4), (5, y + 6), (1, y + 4 + slope)])
+        for x, foot in hind:
+            frame.put(self.LEG, x, foot)
+        columns(frame, self.BODY, 8, y, lambda c: c * slope // 15)
+        for dy in (0, 3):
+            frame.put(["kkkkkkkk", "ooobbbbk", "kkkkkkkk"], 24, reach + dy)
+        self.head(frame, *head, "wide", "open")
+        return frame
+
+    def flop(self, eyes, lift=0, mouth="half"):
+        frame = Frame()
+        self.tails(frame, 2, -2, 3)
+        for x, paw in ((3, "kbbook"), (25, "koobbk")):
+            frame.put(["kkkkkk", paw, "kkkkkk"], x, 29)
+        frame.put(self.BODY, 7, 24)
+        self.head(frame, 13, 18 - lift, eyes, mouth)
         return frame
 
     def stretch_low(self, depth, eyes="closed", mouth="shut"):
@@ -379,7 +451,49 @@ class Cat:
                 stand(**cheer), stand(sway=2, lift=3, **cheer), stand(sway=1, lift=5, **cheer),
                 stand(sway=2, lift=3, **cheer),
             ], 130),
-            "catch": ([self.crouch(0), self.crouch(1), self.pounce(3), self.pounce(5)], 150),
+            "notice": ([
+                frame for up in (0, 1) for frame in (
+                    stand(), *(stand(eyes="up" if up else "wide", nod=(-up, nod), sway=sway, alert=True)
+                               for nod, sway in ((-2, 2), (-1, 1), (-1, 2), (-1, 1))))
+            ], 160),
+            "stalk": ([self.creep(step, up) for up in (0, 1) for step in range(4)], 110),
+            "poise": ([self.poise(wiggle, up) for up in (0, 1) for wiggle in (1, -1) * 5], 80),
+            "catch": ([
+                self.spring(-6, 23, (14, 8), 20, ((8, 28), (11, 28))),
+                self.spring(-3, 20, (14, 9), 20, ((4, 27), (7, 28))),
+                self.spring(0, 19, (14, 11), 22, ((3, 24), (6, 25))),
+                self.spring(2, 19, (14, 13), 24, ((3, 24), (6, 25))),
+                self.spring(4, 19, (14, 15), 26, ((5, 26), (8, 27))),
+                self.spring(5, 20, (14, 17), 28, ((8, 28), (11, 28))),
+            ], 95),
+            "proud": ([
+                sit(eyes, "smile", drop=drop, sway=sway)
+                for look in ("open", "up") for eyes, drop, sway in (
+                    ("happy", -1, 0), ("happy", 0, 1), ("happy", -1, 0), (look, 0, 1), (look, 0, 0),
+                    ("closed", -1, 1), ("happy", 0, 0), ("happy", -1, 1))
+            ], 220),
+            "flop": ([
+                self.flop("closed"), self.flop("closed"), self.flop("stars"), self.flop("stars", 1),
+                self.flop("wide", 2), sit("wide"), sit("wide", sway=1), sit("wide"),
+                sit("wide", sway=1), sit("grumpy"), sit("grumpy", sway=1), sit("closed"),
+            ], 180),
+            "watch": ([
+                frame for look in ("wide", "up") for frame in (
+                    sit(look), sit(look, sway=1), sit(look), sit(look, sway=1),
+                    sit("grumpy", drop=1), sit("closed", drop=1, sway=1))
+            ], 270),
+            "lounge": ([
+                self.sleep(0, lift=lift, eyes=eyes, mouth="smile")
+                for look in ("open", "up") for lift, eyes in (
+                    (4, look), (4, look), (4, "closed"), (4, look), (3, "happy"), (3, "happy"),
+                    (4, "happy"))
+            ], 380),
+            "hike": ([
+                stand((-2, 1, 2, -2), sway=2, mouth="smile", pack=True),
+                stand((-1, 0, 1, 0), bob=-1, mouth="smile", pack=True),
+                stand((2, -2, -2, 1), sway=1, mouth="smile", pack=True),
+                stand((1, 0, -1, 1), bob=-1, sway=2, mouth="smile", pack=True),
+            ], 100),
             "stretch": ([
                 stand(), self.stretch_low(2, "open"), self.stretch_low(4),
                 self.stretch_low(4, mouth="open"), self.stretch_low(3), self.arch(3), self.arch(4),
@@ -428,6 +542,18 @@ class Cat:
                 self.play((25, 27), 2, 0, "happy", "smile", 2),
                 self.play((25, 27), 0, 0, "closed"),
             ], 110),
+            "find": ([  # что-то блеснуло: припал, прыгнул и накрыл лапой
+                stand(eyes="down"), stand(eyes="wide", sway=2),
+                *(self.crouch(wiggle) for wiggle in (1, -1, 1, -1, 1)),
+                self.pounce(3), self.pounce(6), self.pounce(3),
+                self.play(None, 2, eyes="wide"), self.play(None, 2, eyes="down", sway=1),
+                self.play(None, 1, eyes="wide"), self.play(None, 2, eyes="wide", mouth="open", sway=2),
+                self.play(None, 1, eyes="wide", mouth="open"), self.play(None, 0, eyes="wide", sway=1),
+                self.play(None, 0, eyes="happy", mouth="smile"),
+                self.play(None, 0, eyes="happy", mouth="smile", sway=1),
+                self.play(None, 0, eyes="happy", mouth="smile"),
+            ], 130),
+            **chest_states(sit),
             "sneeze": ([
                 stand(), stand(eyes="closed", sway=2), stand(eyes="down", sway=2),
                 stand(eyes="closed", mouth="half", nod=(-1, 0)),
@@ -468,11 +594,21 @@ class Cat:
             (27, 4), (26, 2), (27, 1), (26, 0), (27, 2), (26, 4), (27, 1), (27, 0), (24, 2),
             (20, 6), (14, 16), (14, 16), (14, 16), (14, 16), (14, 16), (19, 8), (26, 1),
         ]
-        return {name: shared[name] for name in ("hang_dizzy", "dizzy", "petted", "grumble", "sneeze", "music")} | {
+        names = (
+            "hang_dizzy", "dizzy", "petted", "grumble", "sneeze", "music", *fox.hunt_effects(),
+            *fox.daily_effects(),
+        )
+        return {name: shared[name] for name in names} | {
+            "find": [effect(), effect((fox.STAR, 28, 26))] + [effect((fox.STAR, 27, 27)), effect()] * 2
+            + [effect((fox.STAR, 27, 27))] + [effect()] * 5
+            + fox.coin_flight([(24, 20), (22, 9), (23, 4), (23, 13)]),
             "butterfly": [effect((BUTTERFLY[i % 2], x, y)) for i, (x, y) in enumerate(path)],
         }
 
-    turned = {"tail": [index for index in range(2, 30) if index % 6 in (2, 3, 4)]}
+    turned = {
+        "tail": [index for index in range(2, 30) if index % 6 in (2, 3, 4)],
+        "flop": fox.TURNED["flop"],
+    }
     rolled = {}
 
 
@@ -512,6 +648,7 @@ class Panda:
         "kBBkwwwwwwwwkBBk",
         "kkkwwwwwwwwwwkkk",
     ] + HEAD[9:]
+    HEAD_ALERT = [".kkk........kkk.", "kBBBk......kBBBk", "kBeBk......kBeBk"] + HEAD[1:]
     PATCH = [".BBB.", "BBBBB", "BBBBB", "BBBB."]
     BODY = [
         "....kkkkkkkk...",
@@ -596,16 +733,19 @@ class Panda:
     def tail(self, frame, x, y):
         frame.put(self.TAIL_BIG if Style.stage > 1 else self.TAIL, x, y)
 
-    def head(self, frame, x, y, eyes="open", mouth="shut", sad=False):
+    def head(self, frame, x, y, eyes="open", mouth="shut", sad=False, alert=False):
         frame.head = (x, y)
         frame.put(self.HEAD_SAD if sad else self.HEAD, x, y)
+        if alert:
+            frame.put(self.HEAD_ALERT, x, y - 2)
         if Style.stage == 3:
             frame.put(MARK, x + 6, y + 3)
         frame.put(self.PATCH, x + 3, y + 6)
         frame.put(mirrored(self.PATCH), x + 10, y + 6)
         left, right = x + 4, x + 11
         looks = {
-            "open": (["wk", "kk"], 1, 7), "down": (["kk", "wk"], 1, 8),
+            "open": (["wk", "kk"], 1, 7), "wide": (["wwk", "wkk", "kkk"], 0, 6),
+            "up": (["kwk", "kkk"], 0, 6), "down": (["kk", "wk"], 1, 8),
             "closed": (["ggg"], 0, 8), "half": (["ggg", ".wk"], 0, 7),
             "happy": ([".w.", "w.w"], 0, 7), "stars": ([".y.", "yyy", ".y."], 0, 6),
             "grumpy": (["kk..", "..kk", "....", ".www", "..wk"], -1, 4),
@@ -641,22 +781,62 @@ class Panda:
 
     # --- позы -----------------------------------------------------------
 
-    def stand(self, moves=(0, 0, 0, 0), bob=0, eyes="open", mouth="shut", lift=0, nod=(0, 0), tilt=0):
+    def stand(self, moves=(0, 0, 0, 0), bob=0, eyes="open", mouth="shut", lift=0, nod=(0, 0), tilt=0,
+              alert=False, pack=False):
         frame = Frame()
         base = bob - lift
         self.sprout(frame, 3, 12 + base)
         self.tail(frame, 5, 22 + base)
         self.legs(frame, moves, -lift)
         frame.put(self.BODY, 8 + tilt, 20 + base)
-        self.head(frame, 15 + nod[0] + tilt, 9 + nod[1] + base, eyes, mouth)
+        if pack:
+            frame.put(PACK, 7 + tilt, 14 + base)
+        self.head(frame, 15 + nod[0] + tilt, 9 + nod[1] + base, eyes, mouth, alert=alert)
         return frame
 
-    def waddle(self, step):
+    def waddle(self, step, **look):
         """Идёт вразвалочку."""
-        return (
-            self.stand((-1, 1, 1, -1), tilt=0), self.stand((0, 0, 0, 0), bob=-1, tilt=1),
-            self.stand((1, -1, -1, 1), tilt=0), self.stand((0, 0, 0, 0), bob=-1, tilt=-1),
+        moves, bob, tilt = (
+            ((-1, 1, 1, -1), 0, 0), ((0, 0, 0, 0), -1, 1),
+            ((1, -1, -1, 1), 0, 0), ((0, 0, 0, 0), -1, -1),
         )[step % 4]
+        return self.stand(moves, bob=bob, tilt=tilt, **look)
+
+    def creep(self, step, up):
+        """Крадётся на животе: думает, что её не видно."""
+        frame = Frame()
+        self.sprout(frame, 3, 16)
+        self.tail(frame, 5 - step % 2, 25)
+        move = (-2, 0, 2, 0)[step]
+        self.legs(frame, (move, -move, -move, move))
+        frame.put(self.BODY, 8, 22 - step % 2)
+        self.head(frame, 15, 15 - 2 * up, "up" if up else "wide")
+        return frame
+
+    def reach(self, length, lift, eyes="wide", mouth="shut"):
+        """Сидит и медленно тянет лапу к курсору."""
+        frame = Frame()
+        self.sprout(frame, 0, 13)
+        self.tail(frame, 3, 27)
+        frame.put(self.SIT, 5, 23)
+        self.head(frame, 6, 10, eyes, mouth)
+        if length:
+            arm = ["k" * length, "B" * (length - 4) + "bbbk", "B" * (length - 4) + "bbbk", "k" * length]
+            columns(frame, arm, 18, 24, lambda c: -c * lift // max(length - 1, 1))
+            if length > 5:  # раскрытая лапа
+                frame.put([".kkkk", "kbbbk", "keebk", "keebk", "kbbbk", ".kkkk"], 13 + length, 23 - lift)
+        return frame
+
+    def flop(self, eyes, lift=0, mouth="half"):
+        """Плюхнулась на живот."""
+        frame = Frame()
+        self.sprout(frame, 2, 14)
+        self.tail(frame, 0, 24)
+        frame.put(self.LIE, 3, 22)
+        for x, paw in ((0, "kbbBBk"), (26, "kBBbbk")):
+            frame.put(["kkkkkk", paw, "kkkkkk"], x, 29)
+        self.head(frame, 12, 18 - lift, eyes, mouth)
+        return frame
 
     def sit(self, eyes="open", mouth="shut", drop=0, side=0, sad=False, arms=None):
         frame = Frame()
@@ -686,12 +866,6 @@ class Panda:
         self.head(frame, 14, 18 - lift, eyes, mouth)
         for x, y in zs:
             frame.put(["zzzz", "..z.", ".z..", "zzzz"], x, y)
-        return frame
-
-    def swat(self, lift):
-        """Лениво машет лапой."""
-        frame = self.stand((0, 0, 0, 0), eyes="open", mouth="smile", nod=(-1, 0), bob=0)
-        frame.put([".kkkkkk", "kBBBbbk", "kBBBbbk", ".kkkkkk"], 24, 24 - lift)
         return frame
 
     def hang(self, pose, kick, eyes, mouth):
@@ -771,9 +945,43 @@ class Panda:
                 sit("happy", "smile", arms=0), sit("happy", "smile", arms=2, side=1),
                 sit("happy", "smile", arms=0), sit("happy", "smile", arms=2, side=-1),
             ], 175),
+            "notice": ([
+                frame for up in (0, 1) for frame in (
+                    stand(), *(stand(eyes="up" if up else "wide", nod=(-up, nod), alert=True)
+                               for nod in (-1, 0, -1, 0)))
+            ], 280),
+            "stalk": ([self.creep(step, up) for up in (0, 1) for step in range(4)], 220),
+            "poise": ([
+                sit("up" if up else "wide", side=side) for up in (0, 1) for side in (0, 1, 1, 0)
+            ], 200),
             "catch": ([
-                waddle(0), waddle(1), self.swat(2), self.swat(5), self.swat(2), waddle(3),
-            ], 160),
+                self.reach(0, 0), self.reach(5, 0), self.reach(8, 1), self.reach(11, 3),
+                self.reach(14, 5, mouth="half"), self.reach(14, 7, mouth="half"),
+                self.reach(14, 5, mouth="half"), self.reach(14, 7, mouth="open"),
+            ], 210),
+            "proud": ([
+                sit(eyes, "smile", arms=arms, side=side)
+                for look in ("open", "up") for eyes, arms, side in (
+                    ("happy", 1, 0), ("happy", 2, 1), ("happy", 1, 0), ("happy", 2, -1),
+                    (look, None, 0), (look, None, 0), ("happy", None, 0), ("happy", None, 0))
+            ], 300),
+            "flop": ([
+                self.flop("closed"), self.flop("closed"), self.flop("closed"), self.flop("half"),
+                self.flop("half", 1), sit("wide"), sit("wide"), sit("wide"), sit("wide", side=1),
+                sit("half"), sit("half", side=1), sit("closed", drop=1),
+            ], 250),
+            "watch": ([
+                frame for look in ("wide", "up") for frame in (
+                    sit(look), sit(look, side=1), sit(look, side=1), sit("half"),
+                    sit("closed", drop=1), sit("half", drop=1))
+            ], 380),
+            "lounge": ([
+                self.sleep(0, lift=lift, eyes=eyes, mouth=mouth)
+                for look in ("open", "up") for lift, eyes, mouth in (
+                    (2, look, "shut"), (2, look, "half"), (2, "half", "shut"), (1, "half", "smile"),
+                    (1, "closed", "smile"), (1, "half", "smile"), (0, "closed", "smile"))
+            ], 560),
+            "hike": ([waddle(step, mouth="smile", pack=True) for step in range(4)], 190),
             "stretch": ([
                 sit("half"), sit("closed", arms=0), sit("closed", "half", arms=1),
                 sit("closed", "open", arms=3, drop=-1), sit("closed", "open", arms=3, drop=-1),
@@ -819,6 +1027,13 @@ class Panda:
                 self.eat(0, "chew", "happy"), self.eat(0, "shut", "closed", 1),
                 self.eat(0, "smile", "happy"),
             ], 200),
+            "find": ([  # на чём-то сидит: ёрзает, нащупывает и кладёт монетку перед собой
+                sit("half"), sit("closed", drop=1), sit("open"), sit("wide", side=-1), sit("wide", side=1),
+                sit("wide", side=-1), sit("down", drop=1), sit("down", drop=2), sit("down", drop=2, side=-1),
+                sit("wide"), self.reach(5, 0, "wide", "open"), self.reach(8, 1, "open", "smile"),
+                self.reach(8, 0, "happy", "smile"), sit("happy", "smile"), sit("happy", "smile", drop=1),
+            ], 260),
+            **chest_states(sit),
             "sneeze": ([
                 sit("half"), sit("closed"), sit("down"), sit("closed", "half", side=-1),
                 sit("closed", "half", side=-1, drop=-1), sit("closed", "open", side=-1, drop=-1),
@@ -862,18 +1077,25 @@ class Panda:
             effect((fox.PUFF, 26, 27), (fox.DROP, 24, 30), (fox.DROP, 30, 26)),
             effect((fox.DROP, 26, 31), (fox.DROP, 30, 30)),
         ]
-        return {name: shared[name] for name in ("hang_dizzy", "dizzy", "petted", "grumble", "music")} | {
+        names = (
+            "hang_dizzy", "dizzy", "petted", "grumble", "music", *fox.hunt_effects(),
+            *fox.daily_effects(),
+        )
+        return {name: shared[name] for name in names} | {
+            "find": [effect()] * 3 + [effect((fox.WHAT, 24, 1))] * 3 + [effect()] * 3
+            + [effect((fox.BANG, 24, 1))] + [effect((fox.COIN, x, 24)) for x in (17, 21)]
+            + fox.coin_flight([]),
             "sneeze": [effect()] * 7 + puffs + [effect()] * 6,
             "dig": [effect()] * 3 + crumbs * 5 + [effect()] * 5,
             "butterfly": [effect((BUTTERFLY[i % 2], x, y)) for i, (x, y) in enumerate(path)],
         }
 
-    turned = {}
+    turned = {"flop": fox.TURNED["flop"]}
     rolled = {"tail": [0, 0, 0, 0, 1, 2, 3, 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0]}  # четверти оборота
 
 
 def save_strip(path, frames, redraw):
-    if path.exists() and not redraw:
+    if path.exists() and not wanted(redraw, path.stem):
         return  # рисунок мог поправить человек
     strip = QImage(SIZE * len(frames), SIZE, QImage.Format.Format_ARGB32)
     strip.fill(0)
@@ -916,13 +1138,12 @@ def save(animal, redraw):
                 Style.colors["b"] = dark
             strips(folder / f"{skill}_{Style.stage}")
     path = folder / "animations.json"
-    if path.exists() and not redraw:
-        states |= json.loads(path.read_text(encoding="utf-8"))["states"]
+    states |= old_states(path, redraw)
     meta = {"frame_size": SIZE, "head_base": HEAD_BASE, "states": states}
     path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def main(redraw=False, only=None):
+def main(redraw=None, only=None):
     for animal in (Cat(), Panda()):
         if only in (None, animal.name):
             save(animal, redraw)
@@ -930,7 +1151,7 @@ def main(redraw=False, only=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Рисует котёнка и панду")
-    parser.add_argument("--redraw", action="store_true", help="перерисовать и готовые рисунки")
+    parser.add_argument("--redraw", nargs="*", metavar="состояние", help="перерисовать и готовые")
     parser.add_argument("--only", choices=["cat", "panda"], help="только один вид")
     arguments = parser.parse_args()
     main(arguments.redraw, arguments.only)

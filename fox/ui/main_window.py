@@ -10,14 +10,17 @@ from fox.ui.statistics_tab import StatisticsTab
 
 
 class MainWindow(QTabWidget):
-    def __init__(self, service, quests, game, rewards, reminders, focus, balance, icon):
+    def __init__(self, service, quests, game, rewards, reminders, focus, trips, balance, icon,
+                 daily, open_chests):
         super().__init__()
         self.setWindowTitle(game.species.title)
         self.setWindowIcon(icon)
         self.resize(760, 680)
-        self.hero_tab = HeroTab(service, game, balance, focus)
-        self.quests_tab = QuestsTab(service, quests, game, rewards)
-        self.inventory_tab = InventoryTab(game, focus)
+        self.hero_tab = HeroTab(
+            service, game, balance, focus, trips, quests, daily, open_chests
+        )
+        self.quests_tab = QuestsTab(service, quests, game, rewards, daily)
+        self.inventory_tab = InventoryTab(game, focus, trips)
         self.statistics_tab = StatisticsTab(service)
         self.settings_tab = SettingsTab(service, reminders)
         self.addTab(self.hero_tab, "Герой")

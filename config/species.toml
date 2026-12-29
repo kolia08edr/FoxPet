@@ -8,6 +8,10 @@
 # playful — во сколько раз чаще обычного играет, drowsy — во сколько раз больше обычного спит.
 # motion — чем движения отличаются от лисьих: скорости в точках за секунду, время в секундах.
 #   Время занятий (tail_time и другие) равно длительности рисунков, поэтому без них его не меняйте.
+#   Охота на курсор: catch_from — с какого расстояния прыгает и catch_height — как высоко (в ростах
+#   питомца, 0 — не прыгает, а тянется лапой), catch_luck — как часто ловит, again_chance — как часто
+#   пробует ещё раз после промаха, patience — сколько раз выждет, если курсор пока не достать,
+#   lazy_chance — как часто вместо охоты ложится (всё от 0 до 1).
 # phrases — фразы только этого питомца. Они добавляются к общим из phrases.toml.
 # Чтобы добавить нового питомца, положите рисунки в новую папку и допишите сюда ещё один раздел.
 
@@ -113,6 +117,21 @@ sneeze_time = 2.08
 butterfly_time = 3.84
 butterfly_run = [0.72, 2.52]
 music_time = 5.28
+find_time = 2.47
+notice_time = 0.8
+stalk_speed = 135
+poise_time = 0.8
+catch_time = 0.57
+catch_from = 2.3
+catch_height = 0.5
+catch_luck = 0.75
+again_chance = 0.6
+lazy_chance = 0.03
+proud_time = 1.76
+flop_time = 2.16
+watch_time = 1.62
+lounge_time = 2.66
+hike_speed = 125
 
 [species.phrases.code]
 phrases = [
@@ -261,7 +280,6 @@ walk_time = [3, 8]
 butterfly_speed = 30
 yawn_time = 2.24
 stretch_time = 3.2
-catch_time = 2.88
 shake_time = 1.12
 petted_time = 1.82
 grumble_time = 2.4
@@ -271,6 +289,23 @@ sneeze_time = 2.72
 butterfly_time = 5.6
 butterfly_run = [0.8, 2.8]
 music_time = 7.2
+find_time = 3.9
+notice_time = 1.4
+stalk_speed = 45
+stalk_time = 10
+poise_time = 0.8
+catch_time = 1.68
+catch_from = 1.0
+catch_height = 0
+catch_luck = 0.95
+again_chance = 0.4
+patience = 6
+lazy_chance = 0.12
+proud_time = 2.4
+flop_time = 3
+watch_time = 2.28
+lounge_time = 3.92
+hike_speed = 75
 
 [species.phrases.code]
 phrases = [

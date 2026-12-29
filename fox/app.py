@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 import sys
+import textwrap
 from datetime import datetime
 from pathlib import Path
 
@@ -13,30 +14,39 @@ from fox.activity_service import ActivityService
 from fox.character_service import CharacterService, collect_facts
 from fox.core.balance import load_balance
 from fox.core.boredom import Boredom
-from fox.core.character import CursorPlay, Topic, in_hours
+from fox.core.character import Topic, in_hours
+from fox.core.cursor import CursorPlay
 from fox.core.pet import Pet, State
 from fox.core.phrases import PhraseError, check_species, load_phrases
 from fox.core.sleep import Naps
 from fox.core.species import SpeciesError, load_species
 from fox.core.text import format_coins
+from fox.core.tracker import Status
+from fox.core.tasks import TasksError, load_tasks
+from fox.core.trips import TripsError, load_trips
+from fox.daily_service import DailyService
 from fox.focus_service import FocusService
 from fox.game_service import GameService
 from fox.quest_service import QuestService
-from fox.reminder_service import ReminderService
+from fox.reminder_service import PRESENT_SECONDS, ReminderService
 from fox.reward_service import RewardService
 from fox.storage.database import Database, is_new
 from fox.system import desktop, sound
 from fox.system.github import GitHubReleases
-from fox.ui.bubble import Bubble
+from fox.trip_service import TripService
+from fox.ui.bubble import CHAT_WIDTH, Bubble
+from fox.ui.coin import CoinWindow
 from fox.ui.main_window import MainWindow
 from fox.ui.pet_window import PetWindow
 from fox.ui.species_cards import ChoiceWindow
-from fox.ui.sprites import load_item
+from fox.ui.sprites import load_coin, load_item, load_souvenir
 from fox.ui.tray import Tray
+from fox.ui.trip_box import confirm_recall
 from fox.ui.update_window import UpdateWindow
 from fox.update_service import UpdateService
 
 
+CHEST_NEWS = "Сундук дня уже"  # начало новости: по нему её убирают, когда сундук открыт
 CHEERFUL = {Topic.GAMES, Topic.RETURNED, Topic.STUDY_AFTER_GAME, Topic.DAY_DONE, Topic.BOSS_LOW}
 
 
@@ -82,6 +92,13 @@ class FoxApp:
             self.service, self.quests, self.database, balance, kinds=kinds,
         )
         self.focus = FocusService(self.service, self.game, balance.focus)
+        self.trips = TripService(
+            self.service, self.game, self.database, balance.trips, load_trips(),
+            enabled=balance.trips_enabled,
+        )
+        self.daily = DailyService(
+            self.service, self.quests, self.game, self.focus, self.database, balance, load_tasks()
+        )
         # До окна питомца: подаренная шапка должна быть видна сразу.
         self.rewards = RewardService(
             self.service, self.quests, self.game, self.focus, self.database, balance,
@@ -93,11 +110,14 @@ class FoxApp:
             night=lambda: in_hours(datetime.now(), character.night_from, character.night_to),
         )
         self.boredom = Boredom(balance.boredom)
+        self.cursor_play = CursorPlay(balance.cursor)
         self.pet = Pet(*start_position(), naps=self.naps)
         self.pet_window = PetWindow(
-            self.pet, self.game.look, CursorPlay(balance.character), self.boredom,
+            self.pet, self.game.look, self.cursor_play, self.boredom,
             balance.boredom.bell_pause_seconds,
         )
+        self.pet_window.find_due = lambda: self.daily.find_due() and not self.coin.waiting
+        self.coin = CoinWindow(self.pet_window, balance.finds.lie_seconds)
         self.tray = Tray(self.game.species)
         self.bubble = Bubble(self.pet_window)
         self.reminders = ReminderService(
@@ -114,7 +134,8 @@ class FoxApp:
         )
         self.main_window = MainWindow(
             self.service, self.quests, self.game, self.rewards, self.reminders,
-            self.focus, balance, self.tray.icon(),
+            self.focus, self.trips, balance, self.tray.icon(),
+            self.daily, self.open_chests,
         )
 
         self.updates = UpdateService(GitHubReleases(), arguments)
@@ -140,6 +161,14 @@ class FoxApp:
             lambda quest: self._celebrate(f"Квест выполнен: {quest.title}", "quest")
         )
         self.service.boss_defeated.connect(self._celebrate_victory)
+        self.daily.changed.connect(lambda: self.pet_window.set_chest(bool(self.daily.chests)))
+        self.pet_window.set_chest(bool(self.daily.chests), delay=5)
+        self.daily.chest_found.connect(self._show_chest)
+        self.daily.task_done.connect(self._celebrate_task)
+        self.pet_window.chest_clicked.connect(self.open_chests)
+        self.pet_window.dug.connect(self._drop_coin)
+        self.coin.picked.connect(self._pick_coin)
+        self.coin.missed.connect(self._miss_coin)
         self.game.look_changed.connect(self.pet_window.set_look)
         self.reminders.reminded.connect(self._remind)
         self.rewards.announced.connect(self._announce)
@@ -152,6 +181,17 @@ class FoxApp:
         self.tray.focus_toggled.connect(self.focus.toggle)
         self.focus.changed.connect(lambda: self.tray.show_focus(self.focus))
         self.tray.show_focus(self.focus)
+        self._waiting = []  # важное, что ждёт конца полного экрана, пока питомец в походе
+        # Вернулся, пока программа была закрыта: сейчас войдёт и всё расскажет.
+        self.pet_window.away = self.trips.away or self.trips.story_waits
+        self.trips.departed.connect(self.pet_window.depart)
+        self.trips.returned.connect(self.pet_window.come_back)
+        self.trips.changed.connect(lambda: self.tray.show_trip(self.trips))
+        self.tray.show_trip(self.trips)
+        self.tray.trip_requested.connect(self.trips.start)
+        self.tray.recall_requested.connect(self._recall)
+        self.pet_window.left.connect(self._pass_messages)
+        self.service.observed.connect(self._catch_up)
         self.tray.pause_toggled.connect(self.service.set_paused)
         self.tray.quit_requested.connect(qt.quit)
         for show in (self.tray.show_paused, self.pet_window.set_paused):
@@ -163,7 +203,8 @@ class FoxApp:
         """Всё, чем виды отличаются, кроме рисунков: они меняются вместе с Look."""
         self.pet_window.calm()
         self.pet.config = species.motion
-        self.boredom.playful, self.naps.drowsy = species.playful, species.drowsy
+        self.boredom.playful = self.cursor_play.playful = species.playful
+        self.naps.drowsy = species.drowsy
         self.character.set_phrases(self._phrases[species.id])
         self.tray.show_species(species)
         self.main_window.setWindowTitle(species.title)
@@ -187,8 +228,11 @@ class FoxApp:
         self.character.quiet()
         if self.pet_window.hidden_by_user:
             return
-        self.bubble.say(text)  # спрятан из-за полного экрана — скажет, когда появится
-        if self.pet_window.isVisible():
+        if self.pet_window.away:
+            self._send(text)
+        else:
+            self.bubble.say(text)  # спрятан из-за полного экрана — скажет, когда появится
+        if self.pet_window.isVisible() or self.pet_window.away:
             self._play(sound)
 
     def _celebrate_victory(self, victory):
@@ -206,9 +250,83 @@ class FoxApp:
         self.pet_window.calm()
         if self.pet_window.hidden_by_user:
             self.tray.showMessage(self.game.species.title, text, self.tray.icon())
+        elif self.pet_window.away:
+            self._send(text)
         else:
             self.bubble.say(text)
         self._play(sound)
+
+    # --- сундук, задание дня и монетки ------------------------------------
+
+    def _show_chest(self):
+        where = "дома, открыть можно в окне" if self.pet_window.away else "тут! Нажмите на него"
+        self._celebrate(f"{CHEST_NEWS} {where}.", "quest")
+        self.pet_window.set_chest(True, delay=3)
+
+    def open_chests(self):
+        if coins := self.daily.open_chests():
+            self.pet_window.open_chest()
+            if self.pet_window.at_home and not self.pet_window.hidden_by_user:
+                self.bubble.renew(CHEST_NEWS, f"В сундуке {format_coins(round(coins))}!")
+            self._play("level")
+
+    def _celebrate_task(self, task, coins):
+        self._celebrate(f"Задание дня выполнено: {task.title}\n+{format_coins(coins)}", "quest")
+
+    def _drop_coin(self):
+        self.daily.finds.plan()
+        self.coin.drop(self.daily.finds.value())
+
+    def _pick_coin(self, value):
+        if coins := self.daily.pick_find(value):
+            self.bubble.chat(f"+{format_coins(round(coins))}")
+            self._play("coin")
+
+    def _miss_coin(self, again):
+        """Монетку никто не взял. Если её не успели увидеть, скоро выкопает снова."""
+        if again:
+            self.daily.finds.hurry()
+
+    # --- поход ------------------------------------------------------------
+
+    def _send(self, text):
+        """Пока питомца нет, важное приходит из трея, но не поверх полного экрана."""
+        if self.pet_window.fullscreen_now():
+            self._waiting.append(text)
+        else:
+            self.tray.showMessage(self.game.species.title, text, self.tray.icon())
+
+    def _pass_messages(self):
+        """Ушёл и не успел сказать: говорит трей."""
+        if waiting := self.bubble.take():
+            self._send("\n".join(waiting))
+
+    def _recall(self):
+        if self.trips.away and confirm_recall(self.trips, self.game.species):
+            self.trips.recall()
+
+    def _catch_up(self, observation):
+        """Досказывает то, что ждало: важное после полного экрана и историю о походе."""
+        if self._waiting and not self.pet_window.fullscreen_now():
+            waiting, self._waiting = self._waiting, []
+            if self.pet_window.away:
+                self._send("\n".join(waiting))
+            elif not self.pet_window.hidden_by_user:
+                for text in waiting:
+                    self.bubble.say(text)
+        if not self.trips.story_waits or observation.status is Status.PAUSED:
+            return
+        here = self.service.idle <= PRESENT_SECONDS
+        if here and not self.focus.active and self.pet_window.at_home and self.pet_window.can_tell():
+            self._tell_story()
+
+    def _tell_story(self):
+        story, loot = self.trips.trip.story, self.trips.loot()
+        self.trips.told()
+        text = f"{story}\nДобыча: {loot}." if self.pet_window.hidden_by_user else (
+            f"{textwrap.fill(story, CHAT_WIDTH)}\n{textwrap.fill(f'Добыча: {loot}.', CHAT_WIDTH)}"
+        )
+        self._announce(text)
 
     def _remark(self, topic, text):
         self.bubble.chat(text)
@@ -229,6 +347,8 @@ class FoxApp:
     def start(self):
         self.tray.show()
         self.pet_window.start()
+        if self.trips.story_waits:
+            self.pet_window.come_back()
         self.service.start()
         if self.updates.result and not self.pet_window.fullscreen_now():
             self.update_window.open()  # чем закончилось обновление
@@ -240,6 +360,7 @@ class FoxApp:
         self.service.stop()
         self.tray.hide()
         self.bubble.clear_all()
+        self.coin.hide()
         self.database.close()
 
 
@@ -258,6 +379,10 @@ def run(argv=None):
         balance = load_balance()
         for item in balance.items:
             load_item(item.id)  # у каждой вещи должна быть картинка
+        for souvenir in load_trips().souvenirs:
+            load_souvenir(souvenir.id)
+        load_tasks()
+        load_coin(8)
         kinds = load_species()
         check_species(kinds)
         phrases = {kind.id: load_phrases(species=kind, kinds=kinds) for kind in kinds}
@@ -266,6 +391,12 @@ def run(argv=None):
         return 1
     except SpeciesError as error:
         QMessageBox.critical(None, "FoxPet", f"Ошибка в файле config/species.toml:\n{error}")
+        return 1
+    except TripsError as error:
+        QMessageBox.critical(None, "FoxPet", f"Ошибка в файле config/trips.toml:\n{error}")
+        return 1
+    except TasksError as error:
+        QMessageBox.critical(None, "FoxPet", f"Ошибка в файле config/tasks.toml:\n{error}")
         return 1
     except ValueError as error:
         QMessageBox.critical(None, "FoxPet", f"Ошибка в файле config/balance.toml:\n{error}")

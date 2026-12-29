@@ -14,12 +14,16 @@ from fox.activity_service import ActivityService
 from fox.core.balance import load_balance
 from fox.core.skills import Skill
 from fox.core.categories import Category, IdleMode
+from fox.core.trips import load_trips
 from fox.core.tracker import Sample, Segment, Status
 from fox.focus_service import FocusService
+from fox.core.tasks import load_tasks
+from fox.daily_service import DailyService
 from fox.game_service import GameService
 from fox.quest_service import QuestService
 from fox.reminder_service import ReminderService
 from fox.storage.database import Database
+from fox.trip_service import TripService
 from fox.ui.hero_tab import HeroTab
 from fox.ui.statistics_tab import DayChart, StatisticsTab, axis_step
 from fox.ui.settings_tab import CATEGORY, PROGRAMS, SettingsTab, describe, format_duration
@@ -180,15 +184,25 @@ def test_break_grows_health(service, monkeypatch):
 def test_hero_tab(service, db):
     service._save_segment(study(5400))
     balance = load_balance()
-    game = GameService(service, QuestService(service, db, balance), db, balance)
-    tab = HeroTab(service, game, balance, FocusService(service, game, balance.focus))
+    quests = QuestService(service, db, balance)
+    game = GameService(service, quests, db, balance)
+    trips = TripService(service, game, db, balance.trips, load_trips())
+    focus = FocusService(service, game, balance.focus)
+    daily = DailyService(service, quests, game, focus, db, balance, load_tasks())
+    tab = HeroTab(service, game, balance, focus, trips, quests, daily, daily.open_chests)
     tab.show()
     assert tab.level_label.text() == "Уровень 2"
     assert "Главный навык: интеллект" in tab.total_label.text()
     label, bar = tab.skill_rows[Skill.INTELLECT]
     assert (label.text(), bar.text()) == ("ур. 2", "30 / 100")
     service._save_segment(study(1800))
-    assert bar.text() == "60 / 100"
+    assert bar.text() == "80 / 100"  # и 20 за квест «час учёбы»
+    assert "полезное время" in tab.income_label.text() and "раза" in tab.bonus_label.text()
+    before = db.coins()
+    assert tab.chest_box.button.isVisible()
+    tab.chest_box.button.click()
+    assert db.coins() > before and not tab.chest_box.button.isVisible()
+    assert "сундук" in tab.income_label.text() and "уже открыт" in tab.chest_box.text_label.text()
     tab.close()
 
 

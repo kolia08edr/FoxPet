@@ -1,4 +1,4 @@
-"""Характер лисёнка: утро и ночь, редкие реплики и игра с курсором. Без Qt и Windows."""
+"""Характер питомца: утро и ночь, редкие реплики. Без Qt и Windows."""
 
 import random
 from collections import deque
@@ -32,14 +32,11 @@ class CharacterRule:
     boss_low_share: float
     touch_chance: float
     touch_pause_minutes: float
-    cursor_distance: float
-    cursor_chance: float
-    cursor_pause_minutes: float
 
     def __post_init__(self):
         if max(self.morning_from, self.morning_to, self.night_from, self.night_to) > 24:
             raise ValueError("в разделе character часы должны быть от 0 до 24")
-        for name in ("cursor_chance", "touch_chance", "boss_low_share"):
+        for name in ("touch_chance", "boss_low_share"):
             if getattr(self, name) > 1:
                 raise ValueError(f"в разделе character {name} должно быть от 0 до 1")
         for name in ("remark_pause_minutes", "same_topic_pause_minutes"):
@@ -329,31 +326,3 @@ class Remarks:
         self._used.append(text)
         del self._used[:-self.MAX_USED]
         return text.format(boss=facts.boss, item=facts.item, days=facts.days, left=facts.left)
-
-
-class CursorPlay:
-    """Решает, пора ли ловить курсор: он движется рядом, и лисёнок давно с ним не играл.
-
-    Помнит только прошлое положение курсора, чтобы понять, что он движется.
-    """
-
-    GAP = 0.6  # ближе не подходит, чтобы не оказаться под курсором; в размерах лисёнка
-
-    def __init__(self, rule, rng=None):
-        self._rule = rule
-        self._rng = rng or random.Random()
-        self._cursor = None
-        self._next = 0.0
-
-    def wants(self, seconds, cursor, pet, size):
-        """seconds — любые часы, идущие вперёд; pet — середина лап; size — рост лисёнка."""
-        moved = self._cursor is not None and cursor != self._cursor
-        self._cursor = cursor
-        if not moved or seconds < self._next:
-            return False
-        dx, up = abs(cursor[0] - pet[0]) / size, (pet[1] - cursor[1]) / size
-        near = self.GAP < dx <= self._rule.cursor_distance and -0.5 <= up <= 2
-        return near and self._rng.random() < self._rule.cursor_chance
-
-    def started(self, seconds):
-        self._next = seconds + self._rule.cursor_pause_minutes * 60
