@@ -1,21 +1,22 @@
 """Вкладка «Герой»: питомец, общий уровень и навыки. Подробности — в подсказках."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from fox.core.categories import category_name
 from fox.core.i18n import grouped, number, tr
 from fox.core.income import factor_text, income_text
 from fox.core.skills import Skill, skill_name
 from fox.core.text import format_coins, format_days
+from fox.ui.blocks import GAP, MARGIN, Bar, Card, give_role, soften
 from fox.ui.chest_box import ChestBox, chest_hint
 from fox.ui.focus_box import FocusBox
-from fox.ui.quiet import NAME_WIDTH, HintLabel, ThinBar, soften
-from fox.ui.sprites import load_animations
+from fox.ui.quiet import NAME_WIDTH, HintLabel
+from fox.ui.scene import Scene
 from fox.ui.trip_box import TripBox
 
-PORTRAIT_SIZE = 128
-MARGIN, GAP, STEP = 32, 32, 14  # поля, между разделами, между строками раздела
+STEP = 10  # между строками блока
+LOW = 630  # в окне ниже этого поля блоков меньше, чтобы всё поместилось
 
 
 def skill_hints(balance):
@@ -38,32 +39,35 @@ def level_hint(level):
 
 
 class HeroTab(QWidget):
-    def __init__(self, service, game, balance, focus, trips, quests, daily, open_chests):
+    def __init__(self, service, game, balance, focus, trips, quests, daily, open_chests,
+                 cast):
+        """cast() — кто сейчас в сценке, список Actor."""
         super().__init__()
         self._quests = quests
         self._service = service
         self._game = game
-        self._trips = trips
         self._daily = daily
-        self._pose = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN)
+        layout.setContentsMargins(MARGIN, GAP, MARGIN, MARGIN)
         layout.setSpacing(GAP)
-        layout.addLayout(self._build_top())
-
-        affairs = QVBoxLayout()
-        affairs.setSpacing(STEP)
+        self.scene = Scene(cast)
+        layout.addWidget(self.scene)
         self.chest_box = ChestBox(daily, open_chests)
+        top, affairs, skills = self.blocks = Card(), Card(), Card()
+        self._build_top(top.body)
+
         self.focus_box = FocusBox(focus, self._title, lambda: trips.away)
         self.trip_box = TripBox(trips, game)
-        for box in (self.chest_box, self.focus_box, self.trip_box):
-            affairs.addWidget(box)
-        layout.addLayout(affairs)
-        layout.addLayout(self._build_skills(skill_hints(balance)))
+        for box in (self.focus_box, self.trip_box):
+            affairs.body.addWidget(box)
+        skills.body.addLayout(self._build_skills(skill_hints(balance)))
+        for block in self.blocks:
+            layout.addWidget(block)
         layout.addStretch()
 
-        game.look_changed.connect(self._show_look)
-        trips.changed.connect(self._trip_changed)
+        for change in (game.look_changed, game.pair_changed, trips.changed):
+            change.connect(self.scene.refresh)
+        trips.changed.connect(self.focus_box.refresh)
         game.species_changed.connect(self.focus_box.refresh)
         service.observed.connect(self.refresh)
         game.changed.connect(self.refresh)
@@ -71,18 +75,9 @@ class HeroTab(QWidget):
     def _title(self):
         return self._game.species.title
 
-    def _build_top(self):
-        top = QHBoxLayout()
-        top.setSpacing(24)
-        self.portrait = QLabel()
-        self._show_look()
-        top.addWidget(self.portrait)
-        self.level_label = HintLabel()
-        font = self.level_label.font()
-        font.setPointSize(font.pointSize() * 2)
-        font.setBold(True)
-        self.level_label.setFont(font)
-        self.level_bar = ThinBar()
+    def _build_top(self, top):
+        self.level_label = give_role(HintLabel(), "title")
+        self.level_bar = Bar()
         self.coins_label, self.streak_label = HintLabel(), HintLabel()
         soften(self.streak_label)
         purse = QHBoxLayout()
@@ -90,15 +85,14 @@ class HeroTab(QWidget):
         purse.addWidget(self.coins_label)
         purse.addWidget(self.streak_label)
         purse.addStretch()
-        summary = QVBoxLayout()
-        summary.setSpacing(12)
-        summary.addStretch()
-        summary.addWidget(self.level_label, alignment=Qt.AlignmentFlag.AlignLeft)
-        summary.addWidget(self.level_bar)
-        summary.addLayout(purse)
-        summary.addStretch()
-        top.addLayout(summary, stretch=1)
-        return top
+        # Сундук стоит рядом с уровнем: отдельной строке в невысоком окне не нашлось бы места.
+        head = QHBoxLayout()
+        head.addWidget(self.level_label)
+        head.addStretch()
+        head.addWidget(self.chest_box)
+        top.addLayout(head)
+        top.addWidget(self.level_bar)
+        top.addLayout(purse)
 
     def _build_skills(self, hints):
         grid = QGridLayout()
@@ -109,27 +103,26 @@ class HeroTab(QWidget):
         self._hints = hints
         self.skill_rows = {}
         for index, skill in enumerate(Skill):
-            name, level, bar = HintLabel(), HintLabel(), ThinBar()
+            name, level, bar = HintLabel(), HintLabel(), Bar()
             name.setText(skill_name(skill))
-            level.setAlignment(Qt.AlignmentFlag.AlignRight)
+            level.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             soften(level)
             for column, widget in enumerate((name, level, bar)):
                 grid.addWidget(widget, index, column)
             self.skill_rows[skill] = name, level, bar
         return grid
 
-    def _show_look(self, *_):
-        """В походе он нарисован с рюкзачком."""
-        self._pose = "hike" if self._trips.away else "stand"
-        ratio = self.devicePixelRatioF()
-        picture = load_animations(round(PORTRAIT_SIZE * ratio), self._game.look)[self._pose].right[0]
-        picture.setDevicePixelRatio(ratio)
-        self.portrait.setPixmap(picture)
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for block in self.blocks:
+            block.set_tight(self.height() < LOW)
 
-    def _trip_changed(self):
-        if (self._pose == "hike") != self._trips.away:
-            self._show_look()
-        self.focus_box.refresh()
+    @staticmethod
+    def _show_level(bar, level):
+        needed = round(level.needed)
+        bar.setRange(0, needed)
+        bar.setValue(int(level.current))
+        bar.setFormat(f"{grouped(int(level.current))} / {grouped(needed)}")
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -141,7 +134,7 @@ class HeroTab(QWidget):
         hero = self._service.current_hero()
         main = skill_name(hero.main_skill).lower() if hero.main_skill else tr("hero.no_skill")
         self.level_label.setText(tr("hero.level", n=hero.level.number))
-        self.level_bar.show_share(hero.level.current / hero.level.needed)
+        self._show_level(self.level_bar, hero.level)
         total = tr("hero.total", total=grouped(int(hero.total)), skill=main)
         for widget in (self.level_label, self.level_bar):
             widget.setToolTip(f"{level_hint(hero.level)}\n{total}")
@@ -150,7 +143,7 @@ class HeroTab(QWidget):
         for skill, (name, label, bar) in self.skill_rows.items():
             level = hero.skill_level(skill)
             label.setText(str(level.number))
-            bar.show_share(level.current / level.needed)
+            self._show_level(bar, level)
             for widget in (name, label, bar):
                 widget.setToolTip(f"{level_hint(level)}\n{self._hints[skill]}")
 

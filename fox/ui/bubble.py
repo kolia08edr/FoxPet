@@ -8,6 +8,8 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QLabel
 
 from fox.system import desktop
+from fox.ui import theme
+from fox.ui.blocks import paint_panel
 
 SHOW_MS = 6000
 MS_PER_LETTER = 70  # длинную реплику держим дольше
@@ -35,7 +37,6 @@ class Bubble(QLabel):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setContentsMargins(14, 10, 14, 10)
-        self.setStyleSheet("color: #3a2130; font-size: 10pt;")
         self._pet_window = None
         self._queue = deque()
         self._current = None  # важное сообщение на экране
@@ -142,10 +143,16 @@ class Bubble(QLabel):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor("#3a2130"), 2))
-        painter.setBrush(QColor("#fff3e0"))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 10, 10)
+        look = theme.current()
+        if look.frame:
+            paint_panel(painter, QRectF(self.rect()), look.card)
+        else:
+            # Контур виден на любом рабочем столе, и на светлом, и на тёмном.
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor(look.text if not look.dark else look.muted), 2))
+            painter.setBrush(QColor(look.card))
+            radius = look.radius
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), radius, radius)
         painter.end()
         super().paintEvent(event)
 

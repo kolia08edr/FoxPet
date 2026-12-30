@@ -18,6 +18,7 @@ from fox.core.i18n import BASE
 from fox.core.quests import Repeat, Streak, period_key
 from fox.core.reminders import Preferences
 from fox.core.species import FIRST
+from fox.core.styles import DEFAULT, known
 from fox.core.trips import Length, Trip, TripState
 
 # Каждый элемент переводит базу на следующую версию (PRAGMA user_version).
@@ -789,6 +790,12 @@ class Database:
 
     def save_language(self, language):
         self._save_setting("language", language)
+
+    def style(self):
+        return known(self._setting("style", DEFAULT))
+
+    def save_style(self, style):
+        self._save_setting("style", style)
 
     def preferences(self):
         saved = self._setting("preferences", {})

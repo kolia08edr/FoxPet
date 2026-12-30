@@ -1,6 +1,6 @@
 [project]
 name = "fox-pet"
-version = "1.6.0"
+version = "1.6.1"
 description = "Лисёнок на рабочем столе, который растёт от реальных дел"
 requires-python = "==3.12.*"
 dependencies = [

@@ -36,8 +36,11 @@ class Animation:
         return frames[pose * count + index % count]
 
 
-def load_animations(size, look=Look()):
-    """size — сторона кадра на экране в пикселях. Возвращает {состояние: Animation}."""
+def load_animations(size, look=Look(), only=None):
+    """size — сторона кадра на экране в пикселях. Возвращает {состояние: Animation}.
+
+    only — одно состояние, если остальные не нужны.
+    """
     sprites = ASSETS_DIR / look.body.sprites
     meta = json.loads((sprites / "animations.json").read_text(encoding="utf-8"))
     source, base = meta["frame_size"], meta["head_base"]
@@ -50,7 +53,10 @@ def load_animations(size, look=Look()):
     house = load_item(look.house) if look.house else None
     mirror = QTransform().scale(-1, 1)
     result = {}
-    for state, info in meta["states"].items():
+    states = meta["states"]
+    if only:
+        states = {name: states[name] for name in (only if only in states else "lounge",)}
+    for state, info in states.items():
         strip = _load_strip(folder / info["file"], source)
         over = _load_strip(sprites / info["over"], source) if "over" in info else None
         right = []

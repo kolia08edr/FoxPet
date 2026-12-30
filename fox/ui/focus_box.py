@@ -5,7 +5,8 @@ from PySide6.QtWidgets import QLabel, QPushButton
 from fox.core.focus import FocusStatus
 from fox.core.i18n import tr
 from fox.core.text import format_clock, format_coins
-from fox.ui.quiet import QuietRow, soften
+from fox.ui.blocks import give_role, soften
+from fox.ui.quiet import QuietRow
 
 
 def focus_state(focus, title, away=False):
@@ -33,11 +34,7 @@ class FocusBox(QuietRow):
         self.hint_label = soften(QLabel())
         self.button = QPushButton()
         super().__init__(tr("focus.title"), self.hint_label, button=self.button)
-        self.time_label = QLabel()
-        font = self.time_label.font()
-        font.setPointSize(round(font.pointSize() * 1.4))
-        font.setBold(True)
-        self.time_label.setFont(font)
+        self.time_label = give_role(QLabel(), "big")
         self.row.insertWidget(1, self.time_label)
         self.button.clicked.connect(lambda: focus.toggle())
         focus.changed.connect(self.refresh)

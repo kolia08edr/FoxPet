@@ -1,34 +1,28 @@
 """Боссы на вкладке «Квесты»."""
 
 from PySide6.QtWidgets import (
-    QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar,
-    QPushButton, QSpinBox, QVBoxLayout,
+    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
 )
 
 from fox.core.categories import Category, category_name
 from fox.core.i18n import number, tr
+from fox.ui.blocks import Bar, Card, Choice, Number, hint_label
 
 
-class BossBox(QGroupBox):
+class BossBox(Card):
     def __init__(self, game):
         super().__init__(tr("boss.title"))
         self._game = game
         self._shown = None
         self.bars = {}  # номер босса -> полоска здоровья
         self.remove_buttons = {}
-        layout = QVBoxLayout(self)
-        hint = QLabel(
-            tr("boss.hint")
-        )
-        hint.setWordWrap(True)
-        hint.setEnabled(False)
-        layout.addWidget(hint)
+        self.body.addWidget(hint_label(tr("boss.hint")))
         self._grid = QGridLayout()
         self._grid.setHorizontalSpacing(12)
         self._grid.setColumnStretch(0, 1)
         self._grid.setColumnStretch(2, 1)
-        layout.addLayout(self._grid)
-        layout.addLayout(self._build_form())
+        self.body.addLayout(self._grid)
+        self.body.addLayout(self._build_form())
         game.changed.connect(self.refresh)
 
     def _build_form(self):
@@ -36,10 +30,10 @@ class BossBox(QGroupBox):
         self.title_edit = QLineEdit(placeholderText=tr("boss.example"))
         self.title_edit.setMaxLength(80)
         self.title_edit.returnPressed.connect(self._add)
-        self.category_box = QComboBox()
+        self.category_box = Choice()
         for category in self._game.boss_categories():
             self.category_box.addItem(category_name(category), category.value)
-        self.hours_spin = QSpinBox(minimum=1, maximum=500, value=20, suffix=tr("boss.hours"))
+        self.hours_spin = Number(minimum=1, maximum=500, value=20, suffix=tr("boss.hours"))
         self.hours_spin.setToolTip(tr("boss.hours_hint"))
         self.add_button = QPushButton(tr("button.add"))
         self.add_button.clicked.connect(self._add)
@@ -82,7 +76,7 @@ class BossBox(QGroupBox):
         for row, boss in enumerate(bosses):
             title = QLabel(boss.title)
             title.setWordWrap(True)
-            bar, remove = QProgressBar(), QPushButton(tr("button.remove"))
+            bar, remove = Bar(), QPushButton(tr("button.remove"))
             remove.clicked.connect(lambda _=False, b=boss: self._remove(b))
             for column, widget in enumerate(
                 (title, QLabel(category_name(boss.category)), bar, remove)

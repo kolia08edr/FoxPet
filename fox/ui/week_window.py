@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (
 )
 
 from fox.core.i18n import tr, week_text
-from fox.ui.quiet import soften
+from fox.ui import theme
+from fox.ui.blocks import MARGIN, give_role, soften
 from fox.ui.week_card import Card, CardView, colors_for
 
 NOTE_MS = 4000
@@ -26,15 +27,15 @@ class WeekWindow(QWidget):
         self.setWindowTitle(tr("week.title"))
         self.setWindowIcon(icon)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN)
+        layout.setSpacing(16)
 
         row = QHBoxLayout()
         self.earlier_button, self.later_button = QPushButton("‹"), QPushButton("›")
         self.earlier_button.setToolTip(tr("week.earlier"))
         self.later_button.setToolTip(tr("week.later"))
         for button, step in ((self.earlier_button, -7), (self.later_button, 7)):
-            button.setFixedWidth(36)
+            give_role(button, "small")
             button.clicked.connect(lambda _=False, days=step: self._turn(days))
         self.week_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         row.addWidget(self.earlier_button)
@@ -60,6 +61,7 @@ class WeekWindow(QWidget):
         layout.addLayout(row)
         self._note_timer = QTimer(self, singleShot=True, interval=NOTE_MS)
         self._note_timer.timeout.connect(self.note_label.clear)
+        theme.news.changed.connect(self._repaint)
 
     def open(self, monday=None):
         self.monday = monday or self._weeks.last_week
@@ -82,6 +84,11 @@ class WeekWindow(QWidget):
         self._scroll.setMinimumWidth(size.width() + 4)
         self._scroll.setMinimumHeight(min(size.height() + 4, room.height() - 170))
         self.adjustSize()
+
+    def _repaint(self):
+        """Стиль сменился: у карточки есть светлый и тёмный вид."""
+        if self.isVisible():
+            self.refresh()
 
     def _turn(self, days):
         self.monday += timedelta(days=days)

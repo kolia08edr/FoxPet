@@ -1,10 +1,10 @@
-"""Сундук дня на вкладке «Герой». Строка появляется, когда его можно открыть."""
+"""Сундук дня на вкладке «Герой». Появляется рядом с уровнем, когда его можно открыть."""
 
-from PySide6.QtWidgets import QLabel, QPushButton
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 from fox.core.i18n import tr
 from fox.core.text import format_duration
-from fox.ui.quiet import QuietRow
+from fox.ui.blocks import soften
 
 
 def chest_hint(daily):
@@ -17,15 +17,20 @@ def chest_hint(daily):
     return tr("chest.progress", ready=format_duration(ready), needed=format_duration(needed))
 
 
-class ChestBox(QuietRow):
+class ChestBox(QWidget):
     def __init__(self, daily, open_chests):
         """open_chests() — открыть всё, что ждёт."""
+        super().__init__()
         self._daily = daily
-        self.text_label = QLabel(tr("chest.ready"))
+        self.text_label = soften(QLabel(tr("chest.title")))
         self.button = QPushButton()
-        super().__init__(tr("chest.title"), self.text_label, button=self.button)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        row.addWidget(self.text_label)
+        row.addWidget(self.button)
         self.button.clicked.connect(lambda: open_chests())
-        self.setToolTip(tr("chest.hint"))
+        self.setToolTip(f"{tr('chest.ready')}.\n{tr('chest.hint')}")
         daily.changed.connect(self.refresh)
         self.refresh()
 

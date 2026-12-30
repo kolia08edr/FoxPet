@@ -1,12 +1,12 @@
 """Список языков программы."""
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox
 
 from fox.core import i18n
+from fox.ui.blocks import Choice
 
 
-class LanguageBox(QComboBox):
+class LanguageBox(Choice):
     chosen = Signal(str)  # код языка, выбранного человеком
 
     def __init__(self):
@@ -19,7 +19,3 @@ class LanguageBox(QComboBox):
     def _choose(self, index):
         if self.itemData(index) != i18n.current():
             self.chosen.emit(self.itemData(index))
-
-    def wheelEvent(self, event):
-        """Язык не меняется, когда вкладку прокручивают колесом."""
-        event.ignore()

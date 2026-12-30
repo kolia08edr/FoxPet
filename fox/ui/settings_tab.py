@@ -2,9 +2,8 @@
 
 from PySide6.QtCore import Qt, QTime, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QListWidget, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTableWidget,
-    QTableWidgetItem, QTimeEdit, QVBoxLayout, QWidget,
+    QAbstractItemView, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
 )
 
 from fox.core.categories import (
@@ -13,10 +12,13 @@ from fox.core.categories import (
 from fox.core.character import FREQUENCIES, frequency_name
 from fox.core.i18n import tr
 from fox.core.reminders import Preferences
+from fox.core.styles import STYLES
 from fox.core.text import format_duration
 from fox.core.tracker import Status
 from fox.game_service import MAIN, SECOND
 from fox.system import autostart
+from fox.ui import theme
+from fox.ui.blocks import Card, Check, Choice, Clock, Number, Page, hint_label
 from fox.ui.language_box import LanguageBox
 from fox.version import VERSION
 
@@ -39,9 +41,10 @@ def describe(observation, last_program=None):
     return text
 
 
-class SettingsTab(QScrollArea):
+class SettingsTab(Page):
     update_requested = Signal()
     language_chosen = Signal(str)
+    style_chosen = Signal(str)
     second_requested = Signal()  # выбрать второго питомца
 
     def __init__(self, service, reminders, game=None):
@@ -50,11 +53,7 @@ class SettingsTab(QScrollArea):
         self._reminders = reminders
         self._game = game
         self._loading = False
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        self.setWidget(content)
-        self.setWidgetResizable(True)
-        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        layout = self.column
         layout.addWidget(self._build_tracking())
         layout.addWidget(self._build_reminders())
         if game and len(game.kinds) > 1:
@@ -72,31 +71,31 @@ class SettingsTab(QScrollArea):
     # --- учёт -------------------------------------------------------------
 
     def _build_tracking(self):
-        box = QGroupBox(tr("settings.tracking"))
-        layout = QVBoxLayout(box)
+        box = Card(tr("settings.tracking"))
+        layout = box.body
         self.status_label = QLabel()
         self.today_label = QLabel()
         self.today_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         layout.addWidget(self.today_label)
 
-        self.pause_box = QCheckBox(tr("settings.pause"))
+        self.pause_box = Check(tr("settings.pause"))
         self.pause_box.setChecked(self._service.paused)
         self.pause_box.toggled.connect(self._service.set_paused)
         layout.addWidget(self.pause_box)
 
+        layout.addWidget(QLabel(tr("settings.limit")))
         row = QHBoxLayout()
-        row.addWidget(QLabel(tr("settings.limit")))
         limits = self._service.limits
         self.limit_spins = {}
         for mode in IdleMode:
-            spin = QSpinBox(minimum=1, maximum=240, suffix=tr("settings.minutes"))
+            spin = Number(minimum=1, maximum=240, suffix=tr("settings.minutes"))
             spin.setValue(getattr(limits, mode.value))
             spin.valueChanged.connect(self._save_limits)
             self.limit_spins[mode] = spin
-            row.addSpacing(8)
             row.addWidget(QLabel(idle_mode_name(mode).lower()))
             row.addWidget(spin)
+            row.addSpacing(16)
         row.addStretch()
         layout.addLayout(row)
 
@@ -143,17 +142,17 @@ class SettingsTab(QScrollArea):
     # --- напоминания ------------------------------------------------------
 
     def _build_reminders(self):
-        box = QGroupBox(tr("settings.reminders"))
-        layout = QVBoxLayout(box)
+        box = Card(tr("settings.reminders"))
+        layout = box.body
         preferences = self._reminders.preferences
 
-        self.break_box = QCheckBox(tr("settings.break"))
+        self.break_box = Check(tr("settings.break"))
         self.break_box.setChecked(preferences.break_reminder)
-        self.break_spin = QSpinBox(minimum=10, maximum=240, suffix=tr("settings.minutes"))
+        self.break_spin = Number(minimum=10, maximum=240, suffix=tr("settings.minutes"))
         self.break_spin.setValue(preferences.break_minutes)
-        self.summary_box = QCheckBox(tr("settings.summary"))
+        self.summary_box = Check(tr("settings.summary"))
         self.summary_box.setChecked(preferences.day_summary)
-        self.summary_time = QTimeEdit(displayFormat="HH:mm")
+        self.summary_time = Clock(displayFormat="HH:mm")
         self.summary_time.setTime(QTime.fromString(preferences.summary_time, "HH:mm"))
         for check, value in ((self.break_box, self.break_spin), (self.summary_box, self.summary_time)):
             row = QHBoxLayout()
@@ -162,12 +161,12 @@ class SettingsTab(QScrollArea):
             row.addStretch()
             layout.addLayout(row)
 
-        self.sound_box = QCheckBox(tr("settings.sounds"))
+        self.sound_box = Check(tr("settings.sounds"))
         self.sound_box.setChecked(preferences.sounds)
         layout.addWidget(self.sound_box)
-        self.remarks_box = QCheckBox(tr("settings.remarks"))
+        self.remarks_box = Check(tr("settings.remarks"))
         self.remarks_box.setChecked(preferences.remarks)
-        self.frequency_box = _QuietComboBox()
+        self.frequency_box = Choice()
         for value in FREQUENCIES:
             self.frequency_box.addItem(frequency_name(value), value)
         known = self.frequency_box.findData(preferences.remark_frequency)
@@ -179,7 +178,7 @@ class SettingsTab(QScrollArea):
         row.addWidget(self.frequency_box)
         row.addStretch()
         layout.addLayout(row)
-        self.autostart_box = QCheckBox(tr("settings.autostart"))
+        self.autostart_box = Check(tr("settings.autostart"))
         self.autostart_box.setChecked(autostart.is_enabled())
         self.autostart_box.toggled.connect(self._set_autostart)
         layout.addWidget(self.autostart_box)
@@ -194,11 +193,12 @@ class SettingsTab(QScrollArea):
     # --- питомцы ----------------------------------------------------------
 
     def _build_pets(self):
-        box = QGroupBox(tr("pair.title"))
-        row = QHBoxLayout(box)
+        box = Card(tr("pair.title"))
+        row = QHBoxLayout()
+        box.body.addLayout(row)
         self.pet_boxes = {}  # MAIN и SECOND -> галочка
         for role in (MAIN, SECOND):
-            check = QCheckBox()
+            check = Check()
             check.clicked.connect(lambda on, chosen=role: self._show_pet(chosen, on))
             self.pet_boxes[role] = check
             row.addWidget(check)
@@ -226,19 +226,33 @@ class SettingsTab(QScrollArea):
         self.second_button.setVisible(game.second is None)
 
     def _build_program(self):
-        box = QGroupBox(tr("settings.program"))
-        row = QHBoxLayout(box)
+        box = Card(tr("settings.program"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setColumnStretch(3, 1)
+        box.body.addLayout(grid)
         self.update_button = QPushButton(tr("settings.update"))
         self.update_button.clicked.connect(lambda: self.update_requested.emit())
-        row.addWidget(QLabel(tr("settings.version", version=VERSION)))
-        row.addWidget(self.update_button)
-        row.addSpacing(24)
         self.language_box = LanguageBox()
         self.language_box.chosen.connect(self.language_chosen)
-        row.addWidget(QLabel(tr("settings.language")))
-        row.addWidget(self.language_box)
-        row.addStretch()
+        self.style_box = Choice()
+        for name in STYLES:
+            self.style_box.addItem(tr(f"style.{name}"), name)
+        self.style_box.setCurrentIndex(self.style_box.findData(theme.style()))
+        self.style_box.activated.connect(self._choose_style)
+        for line, (name, widget) in enumerate((
+            (tr("settings.style"), self.style_box),
+            (tr("settings.language"), self.language_box),
+            (tr("settings.version", version=VERSION), self.update_button),
+        )):
+            grid.addWidget(QLabel(name), line, 0)
+            grid.addWidget(widget, line, 1)
         return box
+
+    def _choose_style(self, index):
+        name = self.style_box.itemData(index)
+        if name != theme.style():
+            self.style_chosen.emit(name)
 
     def _save_preferences(self, *_):
         self._reminders.set_preferences(Preferences(
@@ -263,11 +277,9 @@ class SettingsTab(QScrollArea):
     # --- правила ----------------------------------------------------------
 
     def _build_rules(self):
-        box = QGroupBox(tr("settings.rules"))
-        layout = QVBoxLayout(box)
-        hint = QLabel(tr("settings.rules_hint"))
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        box = Card(tr("settings.rules"))
+        layout = box.body
+        layout.addWidget(hint_label(tr("settings.rules_hint")))
 
         self.table = QTableWidget(0, 4)
         self.table.setMinimumHeight(220)
@@ -314,7 +326,7 @@ class SettingsTab(QScrollArea):
             self.table.selectRow(min(selected, len(rules) - 1))
 
     def _combo(self, values, name, value):
-        combo = _QuietComboBox()
+        combo = Choice()
         for item in values:
             combo.addItem(name(item), item.value)
         combo.setCurrentIndex(list(values).index(value))
@@ -369,8 +381,8 @@ class SettingsTab(QScrollArea):
     # --- исключения -------------------------------------------------------
 
     def _build_exclusions(self):
-        box = QGroupBox(tr("settings.exclusions"))
-        layout = QVBoxLayout(box)
+        box = Card(tr("settings.exclusions"))
+        layout = box.body
         self.exclusion_list = QListWidget()
         self.exclusion_list.setMaximumHeight(80)
         self.exclusion_list.addItems(self._service.exclusions)
@@ -402,10 +414,3 @@ class SettingsTab(QScrollArea):
         if row >= 0:
             self.exclusion_list.takeItem(row)
             self._service.set_exclusions(self._exclusions())
-
-
-class _QuietComboBox(QComboBox):
-    """Не меняет значение, когда вкладку или таблицу прокручивают колесом."""
-
-    def wheelEvent(self, event):
-        event.ignore()

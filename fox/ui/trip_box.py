@@ -3,17 +3,19 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QGridLayout, QGroupBox, QLabel, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QGridLayout, QLabel, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from fox.core.i18n import tr
 from fox.core.text import format_brief, format_coins
 from fox.core.trips import Length, left_text, length_name
-from fox.ui.quiet import QuietRow, ThinBar, soften
+from fox.ui.blocks import Bar, Card, give_role, soften
+from fox.ui.quiet import QuietRow
 from fox.ui.sprites import souvenir_icon
 
 COLUMNS = 5
 ICON_SIZE = 48
+PLATE = 60  # подложка под рисунком
 
 
 def confirm_recall(trips, species, parent=None):
@@ -47,14 +49,13 @@ class TripBox(QuietRow):
     def __init__(self, trips, game):
         self._trips = trips
         self._game = game
-        self.text_label = QLabel()
+        self.text_label = soften(QLabel())
         self.send_button = QPushButton(tr("trip.send"))
         super().__init__(tr("trip.title"), self.text_label, button=self.send_button)
-        self.bar = ThinBar()
+        self.bar = Bar(height=8)
         self.bar.setFixedWidth(120)
         self.left_label = QLabel()
         self.recall_button = QPushButton(tr("button.recall"))
-        self.recall_button.setMinimumWidth(self.send_button.minimumWidth())
         self.recall_button.clicked.connect(self.recall)
         for widget in (self.bar, self.left_label, self.recall_button):
             self.row.addWidget(widget)
@@ -80,7 +81,6 @@ class TripBox(QuietRow):
         self.send_button.setVisible(trips.enabled and not trips.away)
         for widget in (self.bar, self.left_label, self.recall_button):
             widget.setVisible(trips.away)
-        soften(self.text_label)
         if trips.away:
             self.text_label.setText(tr("trip.away", title=title, place=trip.place))
             self.bar.show_share(trip.share)
@@ -98,7 +98,7 @@ class TripBox(QuietRow):
         self.setToolTip("\n\n".join(lines))
 
 
-class SouvenirBox(QGroupBox):
+class SouvenirBox(Card):
     """Коллекция. Ещё не найденные сувениры видны тенью."""
 
     def __init__(self, trips):
@@ -106,15 +106,17 @@ class SouvenirBox(QGroupBox):
         self._trips = trips
         self._shown = None
         self.cards = {}  # id -> (картинка, подпись)
-        grid = QGridLayout(self)
+        grid = QGridLayout()
+        self.body.addLayout(grid)
         for index, (item, _) in enumerate(trips.souvenirs()):
             card = QWidget()
             layout = QVBoxLayout(card)
-            icon = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
-            icon.setFixedHeight(ICON_SIZE)
+            layout.setContentsMargins(0, 0, 0, 0)
+            icon = give_role(QLabel(alignment=Qt.AlignmentFlag.AlignCenter), "plate")
+            icon.setFixedSize(PLATE, PLATE)
             title = QLabel(alignment=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
             title.setWordWrap(True)
-            layout.addWidget(icon)
+            layout.addWidget(icon, alignment=Qt.AlignmentFlag.AlignHCenter)
             layout.addWidget(title, stretch=1)
             self.cards[item.id] = icon, title
             grid.addWidget(card, *divmod(index, COLUMNS))

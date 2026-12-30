@@ -363,6 +363,7 @@ program = "Program"
 version = "Version {version}"
 update = "Update…"
 language = "Language"
+style = "Style"
 rules = "Category rules"
 rules_hint = "The first matching rule from the top wins. Separate several programs or words with commas. An empty field matches anything."
 programs = "Programs"
@@ -371,6 +372,23 @@ category = "Category"
 threshold = "Idle limit"
 exclusions = "Exclusions: these programs are never tracked"
 example = "Program name, for example KeePass.exe"
+
+[style]
+warm = "Warm cards"
+strict = "Strict dark"
+pixel = "Pixel game"
+
+[scene]
+walk = "{title} is out for a stroll"
+sleep = "{title} is asleep"
+study = "{title} is reading"
+rest = "{title} is resting"
+play = "{title} is playing"
+music = "{title} is enjoying music"
+sad = "{title} is sad"
+chest = "{title} has a chest"
+away = "{title} is on a trip"
+hidden = "Nobody is on the screen right now"
 
 [tray]
 hide_all = "Hide the pets"

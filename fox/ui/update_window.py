@@ -1,11 +1,11 @@
 """Окно «Обновление». В интернет программа выходит только по кнопкам из него."""
 
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout,
-    QWidget,
+    QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from fox.core.i18n import tr
+from fox.ui.blocks import MARGIN, Bar, Card, give_role
 from fox.update_service import UpdateState
 
 
@@ -66,16 +66,18 @@ class UpdateWindow(QWidget):
         self.setWindowIcon(icon)
         self.resize(520, 380)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN)
+        layout.setSpacing(16)
+        block = Card()
         self.version_label = QLabel(tr("settings.version", version=updates.version))
-        font = self.version_label.font()
-        font.setPointSize(round(font.pointSize() * 1.4))
-        font.setBold(True)
-        self.version_label.setFont(font)
+        give_role(self.version_label, "title")
         self.status_label, self.note_label = QLabel(), QLabel()
         for label in (self.status_label, self.note_label):
             label.setWordWrap(True)
         self.notes = QPlainTextEdit(readOnly=True)
-        self.bar = QProgressBar()
+        self.bar = Bar()
+        self.bar.setRange(0, 100)
+        self.bar.setFormat("%p%")
         row = QHBoxLayout()
         self.check_button = QPushButton(tr("update.check"))
         self.check_button.clicked.connect(lambda: updates.check())
@@ -88,8 +90,10 @@ class UpdateWindow(QWidget):
         row.addWidget(self.cancel_button)
         row.addWidget(self.update_button)
         for widget in (self.version_label, self.status_label, self.bar, self.notes, self.note_label):
-            layout.addWidget(widget, 1 if widget is self.notes else 0)  # описание занимает всё место
-        layout.addStretch()
+            # Описание занимает всё место.
+            block.body.addWidget(widget, 1 if widget is self.notes else 0)
+        block.body.addStretch()
+        layout.addWidget(block, stretch=1)
         layout.addLayout(row)
         updates.changed.connect(self.refresh)
         updates.ready.connect(self._install)

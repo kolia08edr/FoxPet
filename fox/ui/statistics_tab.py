@@ -6,13 +6,15 @@ from datetime import date, timedelta
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
+    QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
 )
 
 from fox.core.categories import Category, category_name
 from fox.core.i18n import full_day, number, short_day, tr, weekday
 from fox.core.text import format_duration
+from fox.ui import theme
+from fox.ui.blocks import GAP, MARGIN, Card, Choice
 
 PERIODS = (1, 7, 30)  # дней
 
@@ -114,7 +116,7 @@ class DayChart(QWidget):
             # Между частями — просвет; сверху столбик скруглён.
             rect = QRectF(x, y - size, width, max(size - (0 if index == 0 else self.GAP), 1))
             path = QPainterPath()
-            radius = min(4, rect.height(), width / 2) if last else 0
+            radius = min(4, theme.current().radius, rect.height(), width / 2) if last else 0
             path.addRoundedRect(rect, radius, radius)
             if radius:
                 path.addRect(rect.adjusted(0, radius, 0, 0))
@@ -146,8 +148,11 @@ class StatisticsTab(QWidget):
         super().__init__()
         self._service = service
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(MARGIN, GAP, MARGIN, MARGIN)
+        layout.setSpacing(GAP)
+        top = Card()
         row = QHBoxLayout()
-        self.period_box = QComboBox()
+        self.period_box = Choice()
         for days in PERIODS:
             name = tr("statistics.today") if days == 1 else tr("statistics.days", n=days)
             self.period_box.addItem(name, days)
@@ -160,17 +165,22 @@ class StatisticsTab(QWidget):
         self.week_button = QPushButton(tr("week.title"))
         self.week_button.clicked.connect(lambda: self.week_requested.emit())
         row.addWidget(self.week_button)
-        layout.addLayout(row)
-
+        top.body.addLayout(row)
         self.chart = DayChart()
-        layout.addWidget(self.chart, stretch=1)
+        top.body.addWidget(self.chart, stretch=1)
+        self._top = top
+        layout.addWidget(top)
+        bottom = Card()
         tables = QHBoxLayout()
+        tables.setSpacing(24)
         self.category_table = self._table(tr("statistics.category"))
         self.program_table = self._table(tr("statistics.program"))
         tables.addWidget(self.category_table)
         tables.addWidget(self.program_table)
-        layout.addLayout(tables, stretch=1)
+        bottom.body.addLayout(tables)
+        layout.addWidget(bottom, stretch=1)
         service.observed.connect(self.refresh)
+        theme.news.changed.connect(self.refresh)  # у категорий на тёмном свои цвета
 
     @staticmethod
     def _table(title):
@@ -197,6 +207,7 @@ class StatisticsTab(QWidget):
         by_day, programs = self._service.statistics(first, today)
 
         self.chart.setVisible(count > 1)
+        self.layout().setStretchFactor(self._top, 1 if count > 1 else 0)
         self.chart.show_days(
             [(day, by_day.get(day, {})) for day in (first + timedelta(days=i) for i in range(count))]
         )

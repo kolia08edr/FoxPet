@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from fox.activity_service import ActivityService
 from fox.core.balance import load_balance
+from fox.core.scene import Actor
 from fox.core.skills import Skill
 from fox.core.categories import Category, IdleMode
 from fox.core.trips import load_trips
@@ -189,12 +190,13 @@ def test_hero_tab(service, db):
     trips = TripService(service, game, db, balance.trips, load_trips())
     focus = FocusService(service, game, balance.focus)
     daily = DailyService(service, quests, game, focus, db, balance, load_tasks())
-    tab = HeroTab(service, game, balance, focus, trips, quests, daily, daily.open_chests)
+    tab = HeroTab(service, game, balance, focus, trips, quests, daily, daily.open_chests,
+                  lambda: [Actor(game.species.title, game.look)])
     tab.show()
     assert tab.level_label.text() == "Уровень 2"
     assert "Главный навык: интеллект" in tab.level_label.toolTip()
     name, label, bar = tab.skill_rows[Skill.INTELLECT]
-    assert (label.text(), bar.share) == ("2", 0.3) and "30 из 100" in bar.toolTip()
+    assert (label.text(), bar.share, bar.text()) == ("2", 0.3, "30 / 100") and "30 из 100" in bar.toolTip()
     service._save_segment(study(1800))
     assert bar.share == 0.8  # и 20 за квест «час учёбы»
     assert "полезное время" in tab.coins_label.toolTip()

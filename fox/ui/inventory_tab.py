@@ -2,23 +2,24 @@
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
-    QVBoxLayout, QWidget,
+    QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
 from fox.core.i18n import number, tr
 from fox.core.items import kind_name
 from fox.core.species import change_refusal
 from fox.core.text import format_coins
+from fox.ui.blocks import Card, Page, give_role, hint_label
 from fox.ui.species_cards import SpeciesCard
 from fox.ui.sprites import item_icon
 from fox.ui.trip_box import SouvenirBox
 
 COLUMNS = 4
 ICON_SIZE = 64
+PLATE = 80  # подложка под рисунком
 
 
-class InventoryTab(QScrollArea):
+class InventoryTab(Page):
     def __init__(self, game, focus=None, trips=None):
         super().__init__()
         self._game = game
@@ -30,18 +31,12 @@ class InventoryTab(QScrollArea):
         self._shown_owned = None
         self.buttons = {}  # id вещи -> кнопка
 
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        self.coins_label = QLabel()
-        font = self.coins_label.font()
-        font.setPointSize(round(font.pointSize() * 1.4))
-        font.setBold(True)
-        self.coins_label.setFont(font)
-        layout.addWidget(self.coins_label)
-        hint = QLabel(tr("inventory.hint"))
-        hint.setWordWrap(True)
-        hint.setEnabled(False)
-        layout.addWidget(hint)
+        layout = self.column
+        purse = Card()
+        self.coins_label = give_role(QLabel(), "title")
+        purse.body.addWidget(self.coins_label)
+        purse.body.addWidget(hint_label(tr("inventory.hint")))
+        layout.addWidget(purse)
 
         self.empty_label = QLabel(tr("inventory.empty"))
         self._own_grid = self._add_box(layout, tr("inventory.own"), self.empty_label)
@@ -56,9 +51,6 @@ class InventoryTab(QScrollArea):
             layout, tr("pair.second")
         )
         layout.addStretch()
-        self.setWidget(content)
-        self.setWidgetResizable(True)
-        self.setFrameShape(QScrollArea.Shape.NoFrame)
         game.changed.connect(self.refresh)
         if focus:
             focus.active_changed.connect(self.refresh)
@@ -68,25 +60,24 @@ class InventoryTab(QScrollArea):
 
     @staticmethod
     def _add_pets(layout, title):
-        box, hint, row = QGroupBox(title), QLabel(), QHBoxLayout()
-        hint.setWordWrap(True)
-        box_layout = QVBoxLayout(box)
-        box_layout.addWidget(hint)
-        box_layout.addLayout(row)
+        box, hint, row = Card(title), hint_label(), QHBoxLayout()
+        row.setSpacing(24)
+        box.body.addWidget(hint)
+        box.body.addLayout(row)
         layout.addWidget(box)
         box.hide()  # появится, если есть из кого выбирать
         return box, hint, row
 
     @staticmethod
     def _add_box(layout, title, *extra):
-        box = QGroupBox(title)
-        box_layout = QVBoxLayout(box)
+        box = Card(title)
         for widget in extra:
-            box_layout.addWidget(widget)
+            box.body.addWidget(widget)
         grid = QGridLayout()
+        grid.setVerticalSpacing(20)
         for column in range(COLUMNS):
             grid.setColumnStretch(column, 1)
-        box_layout.addLayout(grid)
+        box.body.addLayout(grid)
         layout.addWidget(box)
         return grid
 
@@ -216,23 +207,26 @@ class InventoryTab(QScrollArea):
             counts[grid] += 1
 
     def _card(self, item, mine):
-        card = QFrame()
-        card.setFrameShape(QFrame.Shape.StyledPanel)
+        card = QWidget()
         layout = QVBoxLayout(card)
-        icon = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
-        icon.setFixedHeight(ICON_SIZE)
+        layout.setContentsMargins(0, 0, 0, 0)
+        icon = give_role(QLabel(alignment=Qt.AlignmentFlag.AlignCenter), "plate")
+        icon.setFixedSize(PLATE, PLATE)
         icon.setPixmap(item_icon(item.id, ICON_SIZE))
         title = QLabel(item.name, alignment=Qt.AlignmentFlag.AlignCenter)
         title.setWordWrap(True)
         kind = kind_name(item.kind)
         if item.rare or item.gift:
             kind = tr("inventory.rare_note" if item.rare else "inventory.gift_note", kind=kind)
-        kind_label = QLabel(kind, alignment=Qt.AlignmentFlag.AlignCenter)
-        kind_label.setEnabled(False)
+        kind_label = hint_label(kind)
+        kind_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         button = QPushButton()
         action = self._game.toggle if mine else self._game.buy
         button.clicked.connect(lambda _=False: action(item))
-        for widget in (icon, title, kind_label, button):
-            layout.addWidget(widget)
+        layout.addWidget(icon, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(title)
+        layout.addWidget(kind_label)
+        layout.addStretch()  # кнопки одного ряда стоят на одной линии
+        layout.addWidget(button)
         self.buttons[item.id] = button
         return card

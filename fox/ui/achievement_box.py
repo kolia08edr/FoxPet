@@ -1,35 +1,32 @@
 """Достижения на вкладке «Квесты»."""
 
-from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QProgressBar
+from PySide6.QtWidgets import QGridLayout, QLabel
 
 from fox.core.i18n import number, tr
 from fox.core.text import format_coins
+from fox.ui.blocks import Bar, Card, hint_label, soften
 
 
-class AchievementBox(QGroupBox):
+class AchievementBox(Card):
     def __init__(self, rewards):
         super().__init__(tr("achievement.title"))
         self._rewards = rewards
         self.bars = {}  # id достижения -> полоска
-        grid = QGridLayout(self)
+        grid = QGridLayout()
+        self.body.addLayout(grid)
         grid.setHorizontalSpacing(12)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(2, 1)
         for row, (item, _, _) in enumerate(rewards.states()):
-            condition, bar = QLabel(item.condition), QProgressBar()
-            reward = QLabel(f"+{format_coins(round(item.coins))}")
-            for label in (condition, reward):
-                label.setEnabled(False)
+            condition, bar = hint_label(item.condition), Bar()
+            reward = soften(QLabel(f"+{format_coins(round(item.coins))}"))
             bar.setRange(0, item.goal)
             for column, widget in enumerate((QLabel(item.name), condition, bar, reward)):
                 grid.addWidget(widget, row, column)
             self.bars[item.id] = bar
-        hint = QLabel(
-            tr("achievement.hint", minutes=number(rewards.focus_minutes))
+        self.body.addWidget(
+            hint_label(tr("achievement.hint", minutes=number(rewards.focus_minutes)))
         )
-        hint.setWordWrap(True)
-        hint.setEnabled(False)
-        grid.addWidget(hint, grid.rowCount(), 0, 1, 4)
         rewards.changed.connect(self.refresh)
 
     def showEvent(self, event):

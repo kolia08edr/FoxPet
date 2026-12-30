@@ -25,6 +25,7 @@ from fox.core.i18n import tr, tx
 from fox.core.pair import Pair
 from fox.core.pet import Pet, State
 from fox.core.phrases import check_species, load_phrases
+from fox.core.scene import Actor
 from fox.core.sleep import Naps
 from fox.core.species import load_species
 from fox.core.text import format_coins
@@ -33,7 +34,7 @@ from fox.core.tasks import load_tasks
 from fox.core.trips import load_trips
 from fox.daily_service import DailyService
 from fox.focus_service import FocusService
-from fox.game_service import GameService
+from fox.game_service import MAIN, SECOND, GameService
 from fox.quest_service import QuestService
 from fox.reminder_service import PRESENT_SECONDS, ReminderService
 from fox.reward_service import RewardService
@@ -42,6 +43,7 @@ from fox.system import desktop, sound
 from fox.system.github import GitHubReleases
 from fox.system.language import windows_language
 from fox.trip_service import TripService
+from fox.ui import theme
 from fox.ui.bubble import CHAT_WIDTH, Bubble, Offer
 from fox.ui.coin import CoinWindow
 from fox.ui.main_window import MainWindow
@@ -100,6 +102,7 @@ class FoxApp:
         """phrases — {id вида: Phrases}, species и language — питомец и язык для новой базы."""
         self.database = Database(data_dir / "fox.db", species, language)
         i18n.use(self.database.language())
+        theme.use(self.database.style())
         self._chest_news = None  # новость, которую убирают, когда сундук открыт
         self.service = ActivityService(self.database, balance)
         self.quests = QuestService(self.service, self.database, balance)
@@ -166,7 +169,7 @@ class FoxApp:
         self.main_window = MainWindow(
             self.service, self.quests, self.game, self.rewards, self.reminders,
             self.focus, self.trips, balance, self.tray.icon(),
-            self.daily, self.open_chests,
+            self.daily, self.open_chests, self._cast,
         )
 
         self.updates = UpdateService(GitHubReleases(), arguments)
@@ -182,6 +185,7 @@ class FoxApp:
         self.tray.update_requested.connect(self._open_updates)
         self.main_window.update_requested.connect(self._open_updates)
         self.main_window.language_chosen.connect(self._change_language)
+        self.main_window.style_chosen.connect(self._change_style)
 
         self._become(self.game.species)
         self.game.species_changed.connect(self._become)
@@ -315,6 +319,23 @@ class FoxApp:
         self._share_games()
         self._change_voice()
 
+    def _cast(self):
+        """Кто сейчас в сценке на вкладке «Герой». Скрытого там нет, а ушедший в поход есть."""
+        game = self.game
+        hidden = {MAIN: game.main, SECOND: game.second}.get(game.hidden)
+        cast = []
+        for window, kind, look in (
+            (self.pet_window, game.species, game.look),
+            (self.friend_window, self._friend_kind, game.friend_look),
+        ):
+            gone = window.hidden_by_user and not window.away
+            if kind is None or look is None or kind is hidden or gone:
+                continue
+            pet = window.pet
+            actor = Actor(kind.title, look, pet.state, pet.facing, pet.pose, window.away)
+            cast.insert(0 if kind is game.main else len(cast), actor)
+        return cast
+
     def _beside(self):
         """Место для второго: на том же полу, где больше свободного места."""
         if not self.pet_window.isVisible():
@@ -401,7 +422,12 @@ class FoxApp:
     def _open_updates(self):
         self.update_window.open()
 
-    # --- язык -------------------------------------------------------------
+    # --- стиль и язык -----------------------------------------------------
+
+    def _change_style(self, name):
+        """Красит окна сразу, как только список стилей закроется."""
+        self.database.save_style(name)
+        QTimer.singleShot(0, lambda: theme.use(name))
 
     def _change_language(self, language):
         """Меняет язык сразу. Окна собираются заново, когда список языков уже закрылся."""
@@ -614,8 +640,7 @@ def run(argv=None):
     qt = QApplication(sys.argv[:1])
     qt.setApplicationName("FoxPet")
     qt.setStyle("Fusion")
-    # Иначе в тёмной теме Qt закрашивает пустую галочку, и она похожа на включённую.
-    qt.setPalette(qt.palette(), "QCheckBox")
+    theme.use(theme.DEFAULT)  # свой стиль известен, когда откроется база
     qt.setQuitOnLastWindowClosed(False)
     language = stored_language(args.data_dir / "fox.db")
     try:

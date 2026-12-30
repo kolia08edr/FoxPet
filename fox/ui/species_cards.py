@@ -3,13 +3,14 @@
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from fox.core import i18n
 from fox.core.i18n import tr
 from fox.core.items import Look
 from fox.core.text import format_coins
+from fox.ui.blocks import MARGIN, Card, give_role, soften
 from fox.ui.language_box import LanguageBox
 from fox.ui.sprites import load_animations, portrait
 
@@ -21,6 +22,7 @@ class LivePicture(QLabel):
 
     def __init__(self, species, size):
         super().__init__(alignment=Qt.AlignmentFlag.AlignCenter)
+        give_role(self, "plate")
         ratio = self.devicePixelRatioF()
         animations = load_animations(round(size * ratio), Look(body=species.body))
         self._frames = []
@@ -50,16 +52,17 @@ class LivePicture(QLabel):
         super().hideEvent(event)
 
 
-class SpeciesCard(QFrame):
+class SpeciesCard(QWidget):
     def __init__(self, species, size, text):
         super().__init__()
-        self.setFrameShape(QFrame.Shape.StyledPanel)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         title = QLabel(species.title, alignment=Qt.AlignmentFlag.AlignCenter)
-        font = title.font()
-        font.setBold(True)
-        title.setFont(font)
-        about = QLabel(species.about, alignment=Qt.AlignmentFlag.AlignCenter)
+        give_role(title, "section")
+        about = QLabel(
+            species.about, alignment=Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop
+        )
         about.setWordWrap(True)
         self.button = QPushButton(text)
         layout.addWidget(LivePicture(species, size))
@@ -80,6 +83,7 @@ class ChoiceWindow(QDialog):
         self.setWindowTitle("FoxPet")
         self.setWindowIcon(QIcon(portrait(kinds[0].body, 64)))
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN)
         self.language_box = LanguageBox()
         self.language_box.chosen.connect(self._switch)
         layout.addWidget(self.language_box, alignment=Qt.AlignmentFlag.AlignRight)
@@ -93,13 +97,13 @@ class ChoiceWindow(QDialog):
         old, self._content = self._content, QWidget()
         layout = QVBoxLayout(self._content)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(16)
         title = QLabel(tr("species.who"), alignment=Qt.AlignmentFlag.AlignCenter)
-        font = title.font()
-        font.setPointSize(round(font.pointSize() * 1.6))
-        font.setBold(True)
-        title.setFont(font)
-        layout.addWidget(title)
+        layout.addWidget(give_role(title, "title"))
+        block = Card()
         row = QHBoxLayout()
+        row.setSpacing(24)
+        block.body.addLayout(row)
         self.buttons = {}
         for species in self._kinds:
             card = SpeciesCard(species, 128, tr("species.choose"))
@@ -108,13 +112,12 @@ class ChoiceWindow(QDialog):
             card.button.clicked.connect(lambda _=False, chosen=species: self._choose(chosen))
             self.buttons[species.id] = card.button
             row.addWidget(card)
-        layout.addLayout(row)
+        layout.addWidget(block)
         note = QLabel(
             tr("species.later", price=format_coins(round(self._change_price))),
             alignment=Qt.AlignmentFlag.AlignCenter,
         )
-        note.setEnabled(False)
-        layout.addWidget(note)
+        layout.addWidget(soften(note))
         if old:
             self.layout().replaceWidget(old, self._content)
             old.hide()

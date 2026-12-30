@@ -27,7 +27,7 @@
 релиза:
 
 ```powershell
-Get-FileHash .\FoxPet-1.6.0.zip
+Get-FileHash .\FoxPet-1.6.1.zip
 ```
 
 Автозапуск включается в настройках программы.
@@ -161,6 +161,24 @@ Get-FileHash .\FoxPet-1.6.0.zip
 `config/balance.toml` или картинки), заменятся
 новыми, а ваши копии останутся рядом с программой в папке «Мои файлы из версии …».
 
+## Вид окон
+
+Вкладка «Герой» показывает сценку: питомцы стоят рядом и делают то же, что сейчас на экране. Вместо
+того, кто ушёл в поход, остаётся подпись, а скрытого в сценке нет. Ниже уровень, фокус, поход и навыки,
+в каждой полоске написано, сколько опыта набрано и сколько нужно до следующего уровня.
+
+Стиль выбирают в настройках, раздел «Программа», окна перекрашиваются сразу:
+
+- **Тёплые карточки** — светлый или тёмный вместе с темой Windows.
+- **Строгий тёмный** — без карточек, с тонкими линиями.
+- **Пиксельная игра** — рамки и заголовки как в старых играх.
+
+Цвета и размеры стилей собраны в `fox/core/styles.py`. Новый стиль — ещё одна запись в `STYLES` и его
+название в разделе `[style]` файлов `config/lang/<язык>/ui.toml`.
+
+Пиксельный шрифт — Press Start 2P, лицензия SIL Open Font License 1.1, её текст лежит рядом:
+`assets/fonts/OFL.txt`. В Windows шрифт не устанавливается.
+
 ## Язык
 
 Русский или английский выбирают в настройках, раздел «Программа», окна меняются сразу. Фразы и
@@ -202,7 +220,7 @@ uv run python tools/release.py
 
 Первая команда собирает программу в `dist/FoxPet`, а если программа оттуда запущена, то в
 `build/app/FoxPet`. Вторая собирает её заново, проверяет файлы на личные данные и складывает в
-`release/Релиз <версия>/` архив и его SHA-256. Публикует релиз человек: тег `v1.6.0`,
+`release/Релиз <версия>/` архив и его SHA-256. Публикует релиз человек: тег `v1.6.1`,
 к нему прикладываются оба файла. Описания релизов пишутся на русском и английском.
 
 Номер версии задаётся в `fox/version.py`. Тест следит, чтобы он совпадал с `pyproject.toml` и
@@ -222,6 +240,11 @@ in focus sessions. Useful time earns experience and coins to spend in the shop.
   first screen or later in Settings.
 - **Second pet.** Optional and free the first time: see the Inventory tab. Either pet can be hidden from
   the tray menu.
+- **Hero tab.** A small scene shows the pets doing what they do on your screen, and every bar tells how
+  much experience you have and how much the next level needs.
+- **Styles.** Warm cards (follows the Windows light or dark theme), Strict dark and Pixel game: switch in
+  Settings, no restart needed. The pixel font is Press Start 2P under the SIL Open Font License, see
+  `assets/fonts/OFL.txt`.
 - **Your week.** Once a week the pet offers a summary card you can save as a picture.
 - **Privacy.** Everything stays in `%LOCALAPPDATA%\FoxPet` on your computer. The program goes online
   only when you press a button in the Update window. It never reads your screen, keystrokes or clipboard.
