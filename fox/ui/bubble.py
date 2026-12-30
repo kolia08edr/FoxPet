@@ -14,6 +14,15 @@ MS_PER_LETTER = 70  # длинную реплику держим дольше
 CHAT_WIDTH = 34  # букв в строке реплики
 
 
+class Offer(str):
+    """Важное сообщение, на которое можно нажать: тогда выполнится action."""
+
+    def __new__(cls, text, action):
+        offer = super().__new__(cls, text)
+        offer.action = action
+        return offer
+
+
 class Bubble(QLabel):
     def __init__(self, pet_window):
         super().__init__(
@@ -27,15 +36,31 @@ class Bubble(QLabel):
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setContentsMargins(14, 10, 14, 10)
         self.setStyleSheet("color: #3a2130; font-size: 10pt;")
-        self._pet_window = pet_window
+        self._pet_window = None
         self._queue = deque()
         self._current = None  # важное сообщение на экране
         self._chatting = False  # на экране реплика, которую можно прервать
         self._timer = QTimer(self, singleShot=True)
         self._timer.timeout.connect(self._next)
+        self.attach(pet_window)
+
+    def attach(self, pet_window):
+        """Теперь говорит этот питомец. То, что ждёт своей очереди, скажет он же."""
+        old = self._pet_window
+        if pet_window is old:
+            return
+        if old is not None:
+            old.moved.disconnect(self._follow)
+            old.hidden.disconnect(self._pet_hidden)
+            old.shown.disconnect(self._pet_shown)
+        self._pet_window = pet_window
         pet_window.moved.connect(self._follow)
         pet_window.hidden.connect(self._pet_hidden)
         pet_window.shown.connect(self._pet_shown)
+        if self._chatting:  # чужую реплику не подхватывает
+            self._next()
+        if self._pet_window.isVisible():
+            self._follow() if self.isVisible() else self._next()
 
     def say(self, text):
         """Важное сообщение: ждёт других важных и самого лисёнка, а болтовню прерывает."""
@@ -87,7 +112,7 @@ class Bubble(QLabel):
     def _next(self):
         self._chatting = False
         self._current = None
-        if not self._queue:
+        if not self._queue or not self._pet_window.isVisible():
             self.hide()
             return
         text = self._current = self._queue.popleft()
@@ -125,4 +150,7 @@ class Bubble(QLabel):
         super().paintEvent(event)
 
     def mousePressEvent(self, event):
+        clicked = self._current
         self._next()
+        if isinstance(clicked, Offer):
+            clicked.action()

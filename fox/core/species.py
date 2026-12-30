@@ -1,10 +1,11 @@
 """Виды питомцев из config/species.toml. Новый вид — это папка рисунков и запись в этом файле."""
 
-import re
 import tomllib
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
+from fox.core.checks import check_number
+from fox.core.i18n import CHOICE, tr, tx
 from fox.core.items import Body
 from fox.core.pet import PetConfig
 from fox.core.text import format_coins
@@ -17,7 +18,6 @@ FIELDS = {
     "id", "names", "gender", "description", "sprites", "hat_shift", "thing_shift",
     "playful", "drowsy", "motion", "phrases",
 }
-CHOICE = re.compile(r"\{([^{}|]*)\|([^{}|]*)\}")
 
 
 class SpeciesError(ValueError):
@@ -38,8 +38,16 @@ class Species:
 
     @property
     def title(self):
-        name = self.names["who"]
+        name = self.word("who")
         return name[:1].upper() + name[1:]
+
+    @property
+    def about(self):
+        return tx(self.description)
+
+    def word(self, case):
+        """Как его зовут в падеже из CASES, на языке программы."""
+        return tx(self.names[case])
 
     def agree(self, text):
         """«{сделал|сделала}» -> слово нужного рода."""
@@ -51,11 +59,11 @@ def load_species(path=SPECIES_PATH):
         data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
         kinds = tuple(_species(item) for item in data["species"])
         if not kinds or kinds[0].id != FIRST:
-            raise ValueError(f"первым должен идти вид {FIRST}")
+            raise ValueError(tr("error.first_kind", kind=FIRST))
         if len({kind.id for kind in kinds}) < len(kinds):
-            raise ValueError("у двух видов одинаковый id")
+            raise ValueError(tr("error.same_species"))
     except KeyError as error:
-        raise SpeciesError(f"не хватает раздела или поля {error}") from error
+        raise SpeciesError(tr("error.missing_field", name=error)) from error
     except (OSError, ValueError, TypeError, AttributeError) as error:
         raise SpeciesError(str(error)) from error
     return kinds
@@ -69,35 +77,32 @@ def find_species(kinds, species_id):
 def change_refusal(price, coins, focusing, away=False):
     """Почему сменить питомца сейчас нельзя. None — можно."""
     if away:
-        return (
-            "Питомец сейчас в походе. Сменить его можно, когда он вернётся. "
-            "Позвать его домой раньше можно на вкладке «Герой»."
-        )
+        return tr("species.away")
     if focusing:
-        return "Во время фокус-сессии сменить питомца нельзя."
+        return tr("species.focusing")
     if coins < price:
         missing = round(price - coins)
-        return f"Смена стоит {format_coins(round(price))}, не хватает ещё {missing}."
+        return tr("species.poor", price=format_coins(round(price)), missing=missing)
     return None
 
 
 def _species(data):
     name = str(data["id"])
     if unknown := set(data) - FIELDS:
-        raise ValueError(f"у вида {name} незнакомое поле {min(unknown)}")
+        raise ValueError(tr("error.kind_field", kind=name, name=min(unknown)))
     names = {case: str(data["names"][case]) for case in CASES}
     if data["gender"] not in ("m", "f"):
-        raise ValueError(f"у вида {name} gender должно быть m или f")
+        raise ValueError(tr("error.kind_gender", kind=name))
     known = {item.name for item in fields(PetConfig)}
     motion = {
-        key: tuple(map(_number, value)) if isinstance(value, list) else _number(value)
+        key: tuple(map(check_number, value)) if isinstance(value, list) else check_number(value)
         for key, value in data.get("motion", {}).items()
     }
     if unknown := set(motion) - known:
-        raise ValueError(f"у вида {name} в motion незнакомое поле {min(unknown)}")
-    playful, drowsy = _number(data.get("playful", 1)), _number(data.get("drowsy", 1))
+        raise ValueError(tr("error.kind_motion", kind=name, name=min(unknown)))
+    playful, drowsy = check_number(data.get("playful", 1)), check_number(data.get("drowsy", 1))
     if not playful or not drowsy:
-        raise ValueError(f"у вида {name} playful и drowsy должны быть больше нуля")
+        raise ValueError(tr("error.kind_zero", kind=name))
     return Species(
         id=name,
         names=names,
@@ -114,9 +119,3 @@ def _species(data):
 def _shift(data, name):
     x, y = data.get(name, (0, 0))
     return int(x), int(y)
-
-
-def _number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        raise ValueError(f"нужно число не меньше нуля, а не {value!r}")
-    return value

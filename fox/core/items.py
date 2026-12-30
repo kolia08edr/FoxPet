@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from fox.core.i18n import tr, tx
+
 
 class ItemKind(str, Enum):
     HAT = "hat"
@@ -10,11 +12,8 @@ class ItemKind(str, Enum):
     HOUSE = "house"
 
 
-KIND_NAMES = {
-    ItemKind.HAT: "Шапка",
-    ItemKind.THING: "Предмет",
-    ItemKind.HOUSE: "Домик",
-}
+def kind_name(kind):
+    return tr(f"kind.{kind.value}")
 
 
 @dataclass(frozen=True)
@@ -27,6 +26,10 @@ class Item:
     price: float = 0
     rare: bool = False
     gift: bool = False
+
+    @property
+    def name(self):
+        return tx(self.title)
 
     @property
     def for_sale(self):

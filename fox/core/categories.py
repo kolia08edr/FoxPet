@@ -1,8 +1,10 @@
 """Категории занятий и правила, по которым окно относится к категории."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
+
+from fox.core.i18n import tr
 
 
 class Category(str, Enum):
@@ -14,14 +16,8 @@ class Category(str, Enum):
     OTHER = "other"
 
 
-CATEGORY_NAMES = {
-    Category.STUDY: "Учёба",
-    Category.CREATIVE: "Творчество",
-    Category.ORDER: "Порядок",
-    Category.REST: "Отдых",
-    Category.GAMES: "Игры",
-    Category.OTHER: "Прочее",
-}
+def category_name(category):
+    return tr(f"category.{category.value}")
 
 
 class IdleMode(str, Enum):
@@ -32,11 +28,8 @@ class IdleMode(str, Enum):
     READING = "reading"
 
 
-IDLE_MODE_NAMES = {
-    IdleMode.NORMAL: "Обычный",
-    IdleMode.VIDEO: "Видео",
-    IdleMode.READING: "Чтение",
-}
+def idle_mode_name(mode):
+    return tr(f"idle.{mode.value}")
 
 
 @dataclass(frozen=True)
@@ -114,6 +107,17 @@ DEFAULT_RULES = (
     Rule("claude", "", Category.STUDY),
     Rule("", "Claude", Category.STUDY),
 )
+
+
+def default_rules(language="ru"):
+    """Готовые правила для новой базы. Русские слова нужны, только если программа на русском."""
+    if language == "ru":
+        return DEFAULT_RULES
+    return tuple(
+        replace(rule, words=", ".join(w for w in split_list(rule.words) if not re.search("[А-яЁё]", w)))
+        for rule in DEFAULT_RULES
+    )
+
 
 # Что один раз добавляется в базу прежних версий: правило, его программа и заголовок окна.
 _ADDED_RULES = (

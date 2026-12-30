@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+from fox.core import i18n
+from fox.core.i18n import tr
 from fox.core.update import (
     EXE, MANIFEST, UpdateError, archive_files, changed_files, check_build, file_hash, read_manifest,
 )
@@ -29,15 +31,15 @@ HIDDEN = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
 
 
 def explain(error):
-    """Русский текст для ошибки диска."""
+    """Понятный текст для ошибки диска."""
     if isinstance(error, UpdateError):
         return str(error)
     if isinstance(error, OSError):
         if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in (39, 112):
-            return "На диске не хватает места."
+            return tr("update.no_space")
         if isinstance(error, PermissionError):
-            return "Нет доступа к файлам в папке программы: она защищена от записи или файл занят."
-    return "Не получилось записать файлы обновления."
+            return tr("update.locked")
+    return tr("update.disk")
 
 
 # --- в работающей программе -------------------------------------------------
@@ -50,14 +52,11 @@ def prepare(source, release, root, progress=lambda percent: None, cancelled=lamb
     try:
         _, installed = read_manifest(root)
         if _unfinished(root):
-            raise UpdateError(
-                "Прошлое обновление прервалось на полпути. Скачайте программу заново со страницы "
-                "релиза, прогресс сохранится."
-            )
+            raise UpdateError(tr("update.unfinished"))
         clean(root)
         work.mkdir()
         if shutil.disk_usage(root).free < release.size + SPARE:
-            raise UpdateError("На диске не хватает места.")
+            raise UpdateError(tr("update.no_space"))
         archive = work / "download.zip"
         _download(source, release, archive, progress, cancelled)
         _unpack(archive, work / "new")
@@ -67,7 +66,7 @@ def prepare(source, release, root, progress=lambda percent: None, cancelled=lamb
     except (UpdateError, OSError, BadZipFile, NotImplementedError, RuntimeError) as error:
         clean(root)
         if isinstance(error, (BadZipFile, NotImplementedError, RuntimeError)):
-            raise UpdateError("Архив обновления повреждён.") from error
+            raise UpdateError(tr("update.bad_archive")) from error
         raise UpdateError(explain(error)) from error
 
 
@@ -76,7 +75,7 @@ def _download(source, release, path, progress, cancelled):
     with open(path, "wb") as file:
         for chunk in source.chunks(release.url):
             if cancelled():
-                raise UpdateError("Загрузка отменена.")
+                raise UpdateError(tr("update.cancelled"))
             size += len(chunk)
             if size > release.size:
                 break
@@ -84,9 +83,9 @@ def _download(source, release, path, progress, cancelled):
             file.write(chunk)
             progress(size * 100 // release.size)
     if size < release.size:
-        raise UpdateError("Загрузка оборвалась. Проверьте интернет и попробуйте снова.")
+        raise UpdateError(tr("update.broken_off"))
     if size != release.size or digest.hexdigest() != release.sha256:
-        raise UpdateError("Скачанный файл повреждён: контрольная сумма не совпала.")
+        raise UpdateError(tr("update.bad_digest"))
 
 
 def _unpack(archive, folder):
@@ -95,7 +94,7 @@ def _unpack(archive, folder):
         # Столько же места понадобится ещё раз, когда файлы лягут в папку программы.
         need = 2 * sum(info.file_size for info in files.values()) + SPARE
         if shutil.disk_usage(archive.parent).free < need:
-            raise UpdateError("На диске не хватает места.")
+            raise UpdateError(tr("update.no_space"))
         for name, info in files.items():
             target = folder / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -112,7 +111,7 @@ def launch(root, arguments=(), timeout=30):
     try:
         process = _start(command, root)
         if not _wait(lambda: (work / READY).exists(), process, timeout):
-            raise UpdateError("Новая версия не запустилась, осталась прежняя.")
+            raise UpdateError(tr("update.not_started_old"))
     except (UpdateError, OSError) as error:
         if process and process.poll() is None:
             process.kill()
@@ -153,10 +152,25 @@ def confirm_start(root):
 # --- в установщике ----------------------------------------------------------
 
 
+def _use_language(arguments):
+    """Сообщения об обновлении — на языке программы. Обновлению это помешать не должно."""
+    try:
+        from fox.storage.database import stored_language
+
+        folder = (
+            Path(arguments[arguments.index("--data-dir") + 1]) if "--data-dir" in arguments
+            else Path(os.environ["LOCALAPPDATA"]) / "FoxPet"
+        )
+        i18n.use(stored_language(folder / "fox.db") or i18n.BASE)
+    except Exception:
+        i18n.use(i18n.BASE)
+
+
 def main(arguments):
     """arguments: папка программы, номер её процесса, ключи для запуска после обновления."""
     root, pid, rest = Path(arguments[0]), int(arguments[1]), arguments[2:]
     work = root / WORK
+    _use_language(rest)
     if not _wait_exit(pid, lambda: (work / READY).touch()):
         return 1  # прежняя программа не закрылась, ничего не трогаем
     result = {"ok": False, "saved": None}
@@ -172,7 +186,7 @@ def main(arguments):
         _write_result(work, result)
         process = _start([root / EXE, *rest], root)
         if not _wait(lambda: (work / STARTED).exists(), process, 60):
-            raise UpdateError("Новая версия не запустилась.")
+            raise UpdateError(tr("update.not_started"))
         return 0
     except Exception as error:  # что бы ни случилось, прежняя версия должна вернуться
         if process and process.poll() is None:
@@ -211,7 +225,7 @@ class Replacement:
             self._created.append(name)
             shutil.copyfile(self._work / "new" / name, target)
             if name != MANIFEST and file_hash(target) != self._new[name]:
-                raise UpdateError("Файл записался с ошибкой.")
+                raise UpdateError(tr("update.bad_write"))
         self._remove_empty(self._moved)
 
     def undo(self):
@@ -236,10 +250,11 @@ class Replacement:
         changed = changed_files(self._root, self._installed, self._new)
         if not changed:
             return
-        number, folder = 1, self._root / f"Мои файлы из версии {self._version}"
+        name = tr("update.folder", version=self._version)
+        number, folder = 1, self._root / name
         while folder.exists():
             number += 1
-            folder = self._root / f"Мои файлы из версии {self._version} ({number})"
+            folder = self._root / f"{name} ({number})"
         folder.mkdir()
         self.saved = folder
         for name in changed:

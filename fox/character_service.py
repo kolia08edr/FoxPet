@@ -32,7 +32,7 @@ def collect_facts(activity, quests, game, rule):
         days=format_days(streak) if left > 0 and streak >= 2 else "",
         left=format_duration(max(left, 60)),
         boss=short(min(low, key=lambda b: b.left / b.health).title) if low else "",
-        item=max(items, key=lambda i: i.price).title if items else "",
+        item=max(items, key=lambda i: i.price).name if items else "",
     )
 
 

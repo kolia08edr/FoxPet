@@ -3,18 +3,18 @@
 import math
 from datetime import date, timedelta
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QTableWidget,
+    QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
 )
 
-from fox.core.categories import CATEGORY_NAMES, Category
+from fox.core.categories import Category, category_name
+from fox.core.i18n import full_day, number, short_day, tr, weekday
 from fox.core.text import format_duration
 
-PERIODS = (("Сегодня", 1), ("7 дней", 7), ("30 дней", 30))
-WEEKDAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+PERIODS = (1, 7, 30)  # дней
 
 # (светлая тема, тёмная тема). Порядок подобран так, чтобы соседние цвета
 # различались и при дальтонизме.
@@ -42,7 +42,10 @@ def axis_step(hours):
 
 
 def format_hours(hours):
-    return f"{round(hours * 60)} мин" if hours < 1 else f"{hours:g} ч"
+    return (
+        tr("format.minutes", n=round(hours * 60)) if hours < 1
+        else tr("statistics.hours", n=number(hours))
+    )
 
 
 class DayChart(QWidget):
@@ -92,9 +95,9 @@ class DayChart(QWidget):
             x = self.LEFT + slot * index + (slot - bar) / 2
             self._draw_bar(painter, x, bar, height / (top * 3600), totals)
             if (len(self.days) - 1 - index) % label_every == 0:
-                label = f"{day:%d.%m}"
+                label = short_day(day)
                 if len(self.days) <= 7:
-                    label = f"{WEEKDAYS[day.weekday()]} {label}"
+                    label = f"{weekday(day)} {label}"
                 painter.setPen(text)
                 painter.drawText(
                     QRectF(x + bar / 2 - 40, self.height() - self.BOTTOM + 4, 80, 20),
@@ -124,9 +127,10 @@ class DayChart(QWidget):
         if x < self.LEFT or not 0 <= index < len(self.days):
             return ""
         day, totals = self.days[index]
-        lines = [f"{WEEKDAYS[day.weekday()]} {day:%d.%m.%Y}: {format_duration(sum(totals.values()))}"]
+        lines = [tr("statistics.tip", weekday=weekday(day), day=full_day(day),
+                    time=format_duration(sum(totals.values())))]
         lines += [
-            f"{CATEGORY_NAMES[c]}: {format_duration(totals[c])}"
+            tr("statistics.row", name=category_name(c), time=format_duration(totals[c]))
             for c in Category if totals.get(c, 0) > 0
         ]
         return "\n".join(lines)
@@ -136,13 +140,16 @@ class DayChart(QWidget):
 
 
 class StatisticsTab(QWidget):
+    week_requested = Signal()
+
     def __init__(self, service):
         super().__init__()
         self._service = service
         layout = QVBoxLayout(self)
         row = QHBoxLayout()
         self.period_box = QComboBox()
-        for name, days in PERIODS:
+        for days in PERIODS:
+            name = tr("statistics.today") if days == 1 else tr("statistics.days", n=days)
             self.period_box.addItem(name, days)
         self.period_box.currentIndexChanged.connect(self.refresh)
         self.total_label = QLabel()
@@ -150,13 +157,16 @@ class StatisticsTab(QWidget):
         row.addSpacing(12)
         row.addWidget(self.total_label)
         row.addStretch()
+        self.week_button = QPushButton(tr("week.title"))
+        self.week_button.clicked.connect(lambda: self.week_requested.emit())
+        row.addWidget(self.week_button)
         layout.addLayout(row)
 
         self.chart = DayChart()
         layout.addWidget(self.chart, stretch=1)
         tables = QHBoxLayout()
-        self.category_table = self._table("Категория")
-        self.program_table = self._table("Программа")
+        self.category_table = self._table(tr("statistics.category"))
+        self.program_table = self._table(tr("statistics.program"))
         tables.addWidget(self.category_table)
         tables.addWidget(self.program_table)
         layout.addLayout(tables, stretch=1)
@@ -165,7 +175,7 @@ class StatisticsTab(QWidget):
     @staticmethod
     def _table(title):
         table = QTableWidget(0, 2)
-        table.setHorizontalHeaderLabels([title, "Время"])
+        table.setHorizontalHeaderLabels([title, tr("statistics.time")])
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         table.verticalHeader().hide()
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -191,9 +201,9 @@ class StatisticsTab(QWidget):
             [(day, by_day.get(day, {})) for day in (first + timedelta(days=i) for i in range(count))]
         )
         totals = {c: sum(t.get(c, 0) for t in by_day.values()) for c in Category}
-        self.total_label.setText(f"Всего активного времени: {format_duration(sum(totals.values()))}")
+        self.total_label.setText(tr("statistics.total", time=format_duration(sum(totals.values()))))
         self._fill(self.category_table, [
-            (CATEGORY_NAMES[c], totals[c], category_color(c, self.palette())) for c in Category
+            (category_name(c), totals[c], category_color(c, self.palette())) for c in Category
         ])
         self._fill(self.program_table, [(name, seconds, None) for name, seconds in programs])
 

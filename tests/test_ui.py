@@ -76,15 +76,15 @@ def test_edit_rule_is_saved_and_applied(tab, service, db):
 def test_move_and_remove_rules(tab, db):
     before = db.rules()
     tab.table.selectRow(0)
-    tab.rule_buttons["Ниже"].click()
+    tab.rule_buttons["down"].click()
     assert db.rules()[:2] == [before[1], before[0]]
-    tab.rule_buttons["Удалить"].click()
+    tab.rule_buttons["remove"].click()
     assert db.rules() == [before[1]] + before[2:]
 
 
 def test_buttons_without_selection_do_nothing(tab, db):
     before = db.rules()
-    for text in ("Удалить", "Выше", "Ниже"):
+    for text in ("remove", "up", "down"):
         tab.rule_buttons[text].click()
     assert db.rules() == before
 
@@ -192,17 +192,18 @@ def test_hero_tab(service, db):
     tab = HeroTab(service, game, balance, focus, trips, quests, daily, daily.open_chests)
     tab.show()
     assert tab.level_label.text() == "Уровень 2"
-    assert "Главный навык: интеллект" in tab.total_label.text()
-    label, bar = tab.skill_rows[Skill.INTELLECT]
-    assert (label.text(), bar.text()) == ("ур. 2", "30 / 100")
+    assert "Главный навык: интеллект" in tab.level_label.toolTip()
+    name, label, bar = tab.skill_rows[Skill.INTELLECT]
+    assert (label.text(), bar.share) == ("2", 0.3) and "30 из 100" in bar.toolTip()
     service._save_segment(study(1800))
-    assert bar.text() == "80 / 100"  # и 20 за квест «час учёбы»
-    assert "полезное время" in tab.income_label.text() and "раза" in tab.bonus_label.text()
+    assert bar.share == 0.8  # и 20 за квест «час учёбы»
+    assert "полезное время" in tab.coins_label.toolTip()
+    assert "×1," in tab.streak_label.text() and "Серия растёт" in tab.streak_label.toolTip()
     before = db.coins()
-    assert tab.chest_box.button.isVisible()
+    assert tab.chest_box.isVisible()
     tab.chest_box.button.click()
-    assert db.coins() > before and not tab.chest_box.button.isVisible()
-    assert "сундук" in tab.income_label.text() and "уже открыт" in tab.chest_box.text_label.text()
+    assert db.coins() > before and not tab.chest_box.isVisible()
+    assert "сундук" in tab.coins_label.toolTip() and "уже открыт" in tab.coins_label.toolTip()
     tab.close()
 
 

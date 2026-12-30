@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+from fox.core.i18n import tr
+
 PROGRAM = "FoxPet"
 EXE = f"{PROGRAM}.exe"
 MANIFEST = "files.json"  # список файлов сборки и их SHA-256
@@ -25,7 +27,7 @@ def parse_version(text):
     """«v1.2.3» -> (1, 2, 3)"""
     match = re.fullmatch(r"v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})", text or "", re.ASCII)
     if not match:
-        raise UpdateError(f"Непонятный номер версии в релизе: {str(text)[:40]!r}.")
+        raise UpdateError(tr("update.bad_version", text=repr(str(text)[:40])))
     return tuple(int(part) for part in match.groups())
 
 
@@ -49,18 +51,18 @@ def parse_release(data):
         name = f"{PROGRAM}-{version}.zip"
         asset = next((a for a in data["assets"] if a["name"] == name), None)
         if asset is None or asset["state"] != "uploaded":
-            raise UpdateError(f"В релизе {version} нет файла {name}.")
+            raise UpdateError(tr("update.no_file", version=version, name=name))
         digest = re.fullmatch(r"sha256:([0-9a-f]{64})", asset["digest"] or "")
         if not digest:
-            raise UpdateError("GitHub не сообщил контрольную сумму файла, обновляться небезопасно.")
+            raise UpdateError(tr("update.no_digest"))
         size = asset["size"]
         if type(size) is not int or not 0 < size <= MAX_DOWNLOAD:
-            raise UpdateError("У файла обновления неправильный размер.")
+            raise UpdateError(tr("update.bad_size"))
         check_url(asset["browser_download_url"])
         notes = (data.get("body") or "").replace("\r\n", "\n").strip()
         return Release(version, notes, asset["browser_download_url"], size, digest[1])
     except (KeyError, TypeError, AttributeError) as error:
-        raise UpdateError("GitHub прислал непонятный ответ. Попробуйте позже.") from error
+        raise UpdateError(tr("update.bad_answer")) from error
 
 
 def check_url(url):
@@ -69,7 +71,7 @@ def check_url(url):
     host = parts.hostname or ""
     trusted = host in ("github.com", "api.github.com") or host.endswith(".githubusercontent.com")
     if parts.scheme != "https" or not trusted or parts.port not in (None, 443) or parts.username:
-        raise UpdateError("Ссылка на обновление ведёт не на GitHub.")
+        raise UpdateError(tr("update.bad_url"))
     return url
 
 
@@ -80,12 +82,12 @@ def http_error(status, headers, body=""):
         or "rate limit" in body.lower()
     )
     if status == 429 or status == 403 and limited:
-        return "GitHub временно ограничил число запросов с вашего адреса. Попробуйте через час."
+        return tr("update.limited")
     if status == 404:
-        return "Релизов пока нет, или страница программы недоступна."
+        return tr("update.no_releases")
     if status in (401, 403):
-        return "Нет доступа к странице программы на GitHub."
-    return f"GitHub ответил ошибкой {status}. Попробуйте позже."
+        return tr("update.no_access")
+    return tr("update.http", status=status)
 
 
 # --- файлы ------------------------------------------------------------------
@@ -100,7 +102,7 @@ def safe_name(name):
         not name or path.is_absolute() or re.search(r'[\\:*?"<>|\x00-\x1f]', name)
         or any(p in ("", ".", "..") or p[-1] in ". " or reserved.fullmatch(p) for p in parts)
     ):
-        raise UpdateError("В архиве обновления недопустимое имя файла.")
+        raise UpdateError(tr("update.bad_name"))
     return name
 
 
@@ -115,14 +117,14 @@ def archive_files(infos):
         folder, _, inner = name.partition("/")
         kind = info.external_attr >> 16 & 0o170000
         if folder != PROGRAM or not inner or kind not in (0, 0o100000):
-            raise UpdateError("В архиве обновления лишние файлы.")
+            raise UpdateError(tr("update.extra_files"))
         if inner.lower() in seen:
-            raise UpdateError("В архиве обновления повторяются файлы.")
+            raise UpdateError(tr("update.same_files"))
         seen.add(inner.lower())
         files[inner] = info
         total += info.file_size
     if total > MAX_UNPACKED:
-        raise UpdateError("Архив обновления слишком большой.")
+        raise UpdateError(tr("update.too_big"))
     return files
 
 
@@ -148,7 +150,7 @@ def read_manifest(folder):
         files = {safe_name(name): str(value) for name, value in data["files"].items()}
         return str(data["version"]), files
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        raise UpdateError(f"Повреждён список файлов программы {MANIFEST}.") from error
+        raise UpdateError(tr("update.bad_manifest", name=MANIFEST)) from error
 
 
 def check_build(folder, version):
@@ -157,9 +159,9 @@ def check_build(folder, version):
     found, files = read_manifest(folder)
     real = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
     if found != version or EXE not in files or real != set(files) | {MANIFEST}:
-        raise UpdateError("Архив обновления собран неправильно.")
+        raise UpdateError(tr("update.bad_build"))
     if any(file_hash(folder / name) != value for name, value in files.items()):
-        raise UpdateError("Файлы обновления повреждены.")
+        raise UpdateError(tr("update.damaged"))
     return files
 
 

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from fox.core.character import Topic
 from fox.core.items import Look
+from fox.core.pair import no_room
 from fox.core.pet import Motion, Prey, State
 from fox.core.screens import Action, ScreenWatch, View
 from fox.core.surfaces import build_platforms
@@ -40,10 +41,12 @@ class PetWindow(QWidget):
     dug = Signal()  # выкопал монетку
     chest_clicked = Signal()
 
-    def __init__(self, pet, look=Look(), play=None, boredom=None, bell_pause=0.0):
+    def __init__(self, pet, look=Look(), play=None, boredom=None, bell_pause=0.0,
+                 look_around=None):
         """play — CursorPlay, если питомец умеет охотиться на курсор; boredom — если умеет скучать.
 
-        bell_pause — сколько секунд колокольчик молчит после звона.
+        bell_pause — сколько секунд колокольчик молчит после звона. look_around() — мониторы и
+        окна; у двоих питомцев она общая.
         """
         super().__init__(
             None,
@@ -61,6 +64,8 @@ class PetWindow(QWidget):
         self._play = play
         self._boredom = boredom
         self._bell_pause = bell_pause
+        self._look_around = look_around or (lambda: (desktop.monitors(), desktop.windows()))
+        self.guest = False  # это второй питомец: в тесноте уступает место первому
         self._next_jingle = 0.0
         self._paused = False
         self._may_leave_book = False
@@ -98,6 +103,20 @@ class PetWindow(QWidget):
         self.scan()
         self._refresh_visibility()
 
+    def leave_screen(self):
+        """Этого питомца больше нет на экране, и следить ему не за чем."""
+        self.hidden_by_user = True
+        self._refresh_visibility()
+        self._scan_timer.stop()
+
+    def appear(self, x, y):
+        """Появляется там, где скажут, даже если ещё не вернулся из похода."""
+        self._returning = self.away = False
+        self._frame = None
+        self.pet.appear(x, y)
+        self._position = None
+        self._refresh_visibility()
+
     def set_hidden_by_user(self, hidden):
         """Полный экран отслеживаем и у скрытого питомца: от него зависят уведомления."""
         self.hidden_by_user = hidden
@@ -122,12 +141,21 @@ class PetWindow(QWidget):
             return
         self.pet.set_platforms(self._platforms())
         if self.isVisible():
-            self._watch_cursor()
+            self._mind_the_cursor()
+            if not self.pet.resting:
+                self._watch_cursor()
             self._bring()
-            self._amuse()
+            if not self.pet.resting:
+                self._amuse()
             self._tick()
             self._jingle()
             self.scanned.emit()
+
+    def _mind_the_cursor(self):
+        """Вдвоём питомцы занимают больше места, поэтому обходят курсор и место ввода."""
+        if self.pet.neighbour is not None:
+            points = desktop.visible_cursor(), desktop.caret_position()
+            self.pet.keep_off = tuple(point for point in points if point)
 
     def set_paused(self, paused):
         """Пока учёт на паузе, занятий от скуки нет."""
@@ -161,7 +189,7 @@ class PetWindow(QWidget):
         if self._frame:  # пока он за краем, его место всё равно на этом мониторе
             x = min(max(x, self._frame.left), self._frame.right - 1)
         self._view = view = self._screens.update(
-            desktop.monitors(), desktop.windows(), x, self.pet.y, time.monotonic(),
+            *self._look_around(), x, self.pet.y, time.monotonic(),
         )
         if self.away:
             return
@@ -173,6 +201,9 @@ class PetWindow(QWidget):
         started = view.home in view.busy and view.home.key not in self._busy_at_grab
         if self.pet.motion is Motion.DRAG and not started:
             return  # его держат в руке, а игра под ним началась раньше
+        if self.guest and view.allowed and no_room(view.places(PET_SIZE), self._size()):
+            self._set_fullscreen(True)  # двоим здесь не поместиться
+            return
         stays = view.action is Action.STAY
         leaves = view.action is Action.MOVE or (dropped and view.action is Action.WAIT)
         if leaves and not self.hidden_by_user:

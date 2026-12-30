@@ -288,7 +288,7 @@ def launch(monkeypatch, tmp_path):
     started = []
 
     class App:
-        def __init__(self, qt, data_dir, balance, kinds, phrases, state, arguments, species):
+        def __init__(self, qt, data_dir, balance, kinds, phrases, state, arguments, species, language):
             started.append((species, set(phrases)))
 
         def start(self):

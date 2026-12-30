@@ -1,38 +1,35 @@
-"""Сундук дня на вкладке «Герой»: сколько осталось до него и кнопка."""
+"""Сундук дня на вкладке «Герой». Строка появляется, когда его можно открыть."""
 
-from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QProgressBar, QPushButton
+from PySide6.QtWidgets import QLabel, QPushButton
 
+from fox.core.i18n import tr
 from fox.core.text import format_duration
+from fox.ui.quiet import QuietRow
 
 
-class ChestBox(QGroupBox):
+def chest_hint(daily):
+    """Сколько осталось до сундука. Пусто, если сундуков нет или он уже ждёт."""
+    ready, needed, given = daily.chest_state()
+    if not needed or daily.chests:
+        return ""
+    if given:
+        return tr("chest.opened")
+    return tr("chest.progress", ready=format_duration(ready), needed=format_duration(needed))
+
+
+class ChestBox(QuietRow):
     def __init__(self, daily, open_chests):
         """open_chests() — открыть всё, что ждёт."""
-        super().__init__("Сундук дня")
         self._daily = daily
-        row = QHBoxLayout(self)
-        self.bar = QProgressBar()
-        self.text_label = QLabel()
-        self.button = QPushButton("Открыть")
+        self.text_label = QLabel(tr("chest.ready"))
+        self.button = QPushButton()
+        super().__init__(tr("chest.title"), self.text_label, button=self.button)
         self.button.clicked.connect(lambda: open_chests())
-        row.addWidget(self.bar, stretch=1)
-        row.addWidget(self.text_label, stretch=1)
-        row.addWidget(self.button)
+        self.setToolTip(tr("chest.hint"))
         daily.changed.connect(self.refresh)
         self.refresh()
 
     def refresh(self):
-        ready, needed, given = self._daily.chest_state()
         chests = self._daily.chests
-        self.setVisible(bool(needed or chests))
-        self.button.setVisible(bool(chests))
-        self.button.setText(f"Открыть все ({chests})" if chests > 1 else "Открыть")
-        self.bar.setVisible(bool(needed) and not given and not chests)
-        self.text_label.setVisible(not self.bar.isVisibleTo(self))
-        self.text_label.setText(
-            "Полон монет и ждёт вас. Его можно открыть и щелчком по питомцу с сундуком." if chests
-            else "Сегодняшний уже открыт. Завтра будет новый."
-        )
-        self.bar.setRange(0, max(round(needed), 1))
-        self.bar.setValue(int(ready))
-        self.bar.setFormat(f"{format_duration(ready)} из {format_duration(needed)} полезного времени")
+        self.setVisible(bool(chests))
+        self.button.setText(tr("chest.open_all", n=chests) if chests > 1 else tr("button.open"))

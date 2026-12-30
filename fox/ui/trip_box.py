@@ -3,12 +3,13 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton,
-    QVBoxLayout, QWidget,
+    QGridLayout, QGroupBox, QLabel, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
-from fox.core.text import format_coins, format_duration
-from fox.core.trips import LENGTH_NAMES, Length, left_text
+from fox.core.i18n import tr
+from fox.core.text import format_brief, format_coins
+from fox.core.trips import Length, left_text, length_name
+from fox.ui.quiet import QuietRow, ThinBar, soften
 from fox.ui.sprites import souvenir_icon
 
 COLUMNS = 5
@@ -19,60 +20,51 @@ def confirm_recall(trips, species, parent=None):
     """Переспрашивает, прежде чем прервать поход."""
     dialog = QMessageBox(parent)
     dialog.setIcon(QMessageBox.Icon.Question)
-    dialog.setWindowTitle("Поход")
-    dialog.setText(f"Позвать {species.names['whom']} домой?")
+    dialog.setWindowTitle(tr("trip.title"))
+    dialog.setText(tr("trip.ask", whom=species.word("whom")))
     dialog.setInformativeText(
-        f"До конца похода {left_text(trips.trip.left)}. Если позвать сейчас, "
-        f"{species.names['who']} вернётся сразу, но без добычи, а пройденный путь пропадёт."
+        tr("trip.ask_hint", time=left_text(trips.trip.left), who=species.word("who"))
     )
-    recall = dialog.addButton("Позвать домой", QMessageBox.ButtonRole.AcceptRole)
-    stay = dialog.addButton("Пусть идёт", QMessageBox.ButtonRole.RejectRole)
+    recall = dialog.addButton(tr("button.recall"), QMessageBox.ButtonRole.AcceptRole)
+    stay = dialog.addButton(tr("trip.stay"), QMessageBox.ButtonRole.RejectRole)
     dialog.setDefaultButton(stay)
     dialog.setEscapeButton(stay)
     dialog.exec()
     return dialog.clickedButton() is recall
 
 
-class TripBox(QGroupBox):
+def choice_text(length, rule):
+    """«Короткий: 25 мин, 10 монет»"""
+    return tr(
+        "trip.choice", length=length_name(length), time=format_brief(rule.minutes * 60),
+        coins=format_coins(round(rule.coins)),
+    )
+
+
+class TripBox(QuietRow):
+    """Одна строка. Длительность выбирают в меню кнопки, подробности — в подсказке."""
+
     def __init__(self, trips, game):
-        super().__init__("Поход")
         self._trips = trips
         self._game = game
-        layout = QVBoxLayout(self)
         self.text_label = QLabel()
-        self.text_label.setWordWrap(True)
-        layout.addWidget(self.text_label)
-
-        self.choice = QWidget()
-        row = QHBoxLayout(self.choice)
-        row.setContentsMargins(0, 0, 0, 0)
-        self.buttons = {}  # Length -> кнопка
-        for length in Length:
-            rule = trips.rules[length]
-            button = QPushButton(
-                f"{LENGTH_NAMES[length]}: {format_duration(rule.minutes * 60)}, "
-                f"{format_coins(round(rule.coins))}"
-            )
-            button.clicked.connect(lambda _=False, chosen=length: trips.start(chosen))
-            self.buttons[length] = button
-            row.addWidget(button)
-        layout.addWidget(self.choice)
-
-        self.way = QWidget()
-        row = QHBoxLayout(self.way)
-        row.setContentsMargins(0, 0, 0, 0)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 1000)
-        self.recall_button = QPushButton("Позвать домой")
+        self.send_button = QPushButton(tr("trip.send"))
+        super().__init__(tr("trip.title"), self.text_label, button=self.send_button)
+        self.bar = ThinBar()
+        self.bar.setFixedWidth(120)
+        self.left_label = QLabel()
+        self.recall_button = QPushButton(tr("button.recall"))
+        self.recall_button.setMinimumWidth(self.send_button.minimumWidth())
         self.recall_button.clicked.connect(self.recall)
-        row.addWidget(self.bar, stretch=1)
-        row.addWidget(self.recall_button)
-        layout.addWidget(self.way)
-
-        self.hint_label = QLabel()
-        self.hint_label.setWordWrap(True)
-        self.hint_label.setEnabled(False)
-        layout.addWidget(self.hint_label)
+        for widget in (self.bar, self.left_label, self.recall_button):
+            self.row.addWidget(widget)
+        self.menu = QMenu(self.send_button)
+        self.choices = {}
+        for length in Length:
+            action = self.menu.addAction(choice_text(length, trips.rules[length]))
+            action.triggered.connect(lambda _=False, chosen=length: trips.start(chosen))
+            self.choices[length] = action
+        self.send_button.setMenu(self.menu)
         trips.changed.connect(self.refresh)
         game.species_changed.connect(self.refresh)
         self.refresh()
@@ -82,37 +74,35 @@ class TripBox(QGroupBox):
             self._trips.recall()
 
     def refresh(self, *_):
-        trips, species = self._trips, self._game.species
+        trips, title = self._trips, self._game.species.title
         trip = trips.trip
         self.setVisible(trips.enabled or trips.away or trips.story_waits)
-        self.choice.setVisible(trips.enabled and not trips.away)
-        self.way.setVisible(trips.away)
+        self.send_button.setVisible(trips.enabled and not trips.away)
+        for widget in (self.bar, self.left_label, self.recall_button):
+            widget.setVisible(trips.away)
+        soften(self.text_label)
         if trips.away:
-            self.text_label.setText(f"{species.title} {trip.place}. Осталось {left_text(trip.left)}.")
-            self.bar.setValue(int(trip.share * 1000))
-            self.bar.setFormat(f"{int(trip.share * 100)}%")
-            self.hint_label.setText(
-                "Учёт на паузе, поэтому поход стоит." if trips.paused
-                else "Поход идёт, пока вы учитесь, творите или наводите порядок."
-            )
+            self.text_label.setText(tr("trip.away", title=title, place=trip.place))
+            self.bar.show_share(trip.share)
+            self.left_label.setText(left_text(trip.left))
+            self.setToolTip(tr("trip.paused" if trips.paused else "trip.goes"))
             return
+        lines = [tr("trip.hint")]
         if trip is None:
-            self.text_label.setText(f"Можно отправить {species.names['whom']} в поход за добычей.")
+            self.text_label.setText(tr("trip.never"))
         elif trips.story_waits:
-            self.text_label.setText(f"{species.title} уже дома и скоро всё расскажет.")
+            self.text_label.setText(tr("trip.story_waits", title=title))
         else:
-            self.text_label.setText(f"Из прошлого похода: «{trip.story}»\nДобыча: {trips.loot()}.")
-        self.hint_label.setText(
-            "Время похода — это время учёбы, творчества и порядка. Поход не сгорает: "
-            "что не успели сегодня, продолжится завтра. Иногда находится и сувенир."
-        )
+            self.text_label.setText(tr("trip.last", loot=trips.loot()))
+            lines.insert(0, tr("trip.last_hint", story=trip.tale))
+        self.setToolTip("\n\n".join(lines))
 
 
 class SouvenirBox(QGroupBox):
     """Коллекция. Ещё не найденные сувениры видны тенью."""
 
     def __init__(self, trips):
-        super().__init__("Сувениры из походов")
+        super().__init__(tr("trip.souvenirs"))
         self._trips = trips
         self._shown = None
         self.cards = {}  # id -> (картинка, подпись)
@@ -151,5 +141,5 @@ class SouvenirBox(QGroupBox):
             )
             icon.setEnabled(bool(number))
             title.setEnabled(bool(number))
-            title.setText(f"{item.title}{f' ×{number}' if number > 1 else ''}" if number else "?")
-            title.parentWidget().setToolTip(item.about if number else "Ещё не найден")
+            title.setText(f"{item.name}{f' ×{number}' if number > 1 else ''}" if number else "?")
+            title.parentWidget().setToolTip(item.note if number else tr("trip.unknown"))

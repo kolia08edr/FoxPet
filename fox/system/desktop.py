@@ -5,6 +5,7 @@
 
 import ctypes
 import os
+import time
 from ctypes import wintypes
 
 import pywintypes
@@ -33,6 +34,19 @@ _dwm_get.restype = ctypes.c_long
 _dpi_get = ctypes.windll.shcore.GetDpiForMonitor
 _dpi_get.argtypes = [wintypes.HMONITOR, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
 _dpi_get.restype = ctypes.c_long
+
+
+class _GuiInfo(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND),
+        ("focus", wintypes.HWND), ("capture", wintypes.HWND), ("menu", wintypes.HWND),
+        ("move", wintypes.HWND), ("caret_window", wintypes.HWND), ("caret", wintypes.RECT),
+    ]
+
+
+_gui_info = ctypes.windll.user32.GetGUIThreadInfo
+_gui_info.argtypes = [wintypes.DWORD, ctypes.POINTER(_GuiInfo)]
+_gui_info.restype = wintypes.BOOL
 
 
 def monitors():
@@ -101,13 +115,45 @@ def _describe(hwnd):
     )
 
 
+class Overview:
+    """Одна картина окон на двоих питомцев, чтобы не обходить их дважды."""
+
+    FRESH = 0.4  # столько секунд картина годится второму
+
+    def __init__(self):
+        self._seen = None
+        self._at = 0.0
+
+    def fresh(self):
+        self._seen, self._at = (monitors(), windows()), time.monotonic()
+        return self._seen
+
+    def recent(self):
+        old = self._seen is None or time.monotonic() - self._at > self.FRESH
+        return self.fresh() if old else self._seen
+
+
+def caret_position():
+    """Где мигает место ввода, если программа о нём сообщает. Сам текст не читается."""
+    info = _GuiInfo(size=ctypes.sizeof(_GuiInfo))
+    if not _gui_info(0, ctypes.byref(info)) or not info.caret_window:
+        return None
+    point = wintypes.POINT(info.caret.left, info.caret.bottom)
+    if not ctypes.windll.user32.ClientToScreen(info.caret_window, ctypes.byref(point)):
+        return None
+    return point.x, point.y
+
+
 def cursor_position():
     return win32api.GetCursorPos()
 
 
 def visible_cursor():
     """Где курсор, или None, если его не видно: например, его спрятала игра."""
-    flags, _, position = win32gui.GetCursorInfo()
+    try:
+        flags, _, position = win32gui.GetCursorInfo()
+    except pywintypes.error:  # экран заблокирован или Windows просит разрешения
+        return None
     return position if flags & win32con.CURSOR_SHOWING else None
 
 

@@ -356,10 +356,10 @@ def test_from_departure_to_the_story(world):
 def test_window_shows_the_way_and_asks_before_recall(world, monkeypatch):
     app = world.app
     box = app.main_window.hero_tab.trip_box
-    box.buttons[Length.MEDIUM].click()
+    box.choices[Length.MEDIUM].trigger()
     world.wait(20)
     world.work(20)
-    assert "на лесной тропинке" in box.text_label.text() and "40 мин" in box.text_label.text()
+    assert "на лесной тропинке" in box.text_label.text() and box.left_label.text() == "40 мин"
     answers, asked = ["Пусть идёт", "Позвать домой"], []
 
     def answer(dialog):
@@ -372,7 +372,7 @@ def test_window_shows_the_way_and_asks_before_recall(world, monkeypatch):
     coins = app.game.coins()
     box.recall_button.click()
     assert not app.trips.away and app.trips.trip is None and app.pet_window.isVisible()
-    assert app.game.coins() == coins and box.way.isHidden()
+    assert app.game.coins() == coins and box.recall_button.isHidden()
 
 
 def test_shop_explains_why_he_cannot_be_changed(world):

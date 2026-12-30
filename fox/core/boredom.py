@@ -3,6 +3,7 @@
 import random
 from dataclasses import dataclass
 
+from fox.core.checks import check_range
 from fox.core.pet import Motion, State
 
 GAMES = (State.TAIL, State.SNEEZE, State.DIG, State.BUTTERFLY)
@@ -19,10 +20,7 @@ class BoredomRule:
     def __post_init__(self):
         for name in ("pause_minutes", "study_pause_minutes", "music_pause_minutes"):
             value = getattr(self, name)
-            if not isinstance(value, dict) or set(value) != {"from", "to"}:
-                raise ValueError(f"в разделе boredom {name} должно содержать from и to")
-            if value["from"] > value["to"]:
-                raise ValueError(f"в разделе boredom {name}: from не должно быть больше to")
+            check_range("boredom", name, value)
 
 
 class Boredom:

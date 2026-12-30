@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from fox.core.species import CHOICE
-from fox.core.text import format_coins, format_duration
+from fox.core.i18n import CHOICE, tr, tx
+from fox.core.text import format_brief, format_coins
 from fox.paths import CONFIG_DIR
 
 TRIPS_PATH = CONFIG_DIR / "trips.toml"
@@ -15,11 +15,11 @@ MIN_STORIES = 3
 MAX_STORY = 160  # длиннее в облачко не помещается
 RECENT = 6  # столько последних историй не повторяем
 PLACES = (  # (доля пути, где он сейчас)
-    (0.1, "на опушке, недалеко от дома"),
-    (0.35, "на лесной тропинке"),
-    (0.6, "у ручья, на привале"),
-    (0.85, "на вершине холма"),
-    (1.0, "уже на пути домой"),
+    (0.1, "edge"),
+    (0.35, "path"),
+    (0.6, "creek"),
+    (0.85, "hill"),
+    (1.0, "back"),
 )
 
 
@@ -33,7 +33,8 @@ class Length(str, Enum):
     LONG = "long"
 
 
-LENGTH_NAMES = {Length.SHORT: "Короткий", Length.MEDIUM: "Средний", Length.LONG: "Длинный"}
+def length_name(length):
+    return tr(f"length.{length.value}")
 
 
 @dataclass(frozen=True)
@@ -44,9 +45,9 @@ class LengthRule:
 
     def __post_init__(self):
         if self.minutes <= 0:
-            raise ValueError("в разделе trips minutes должно быть больше нуля")
+            raise ValueError(tr("error.above_zero", section="trips", name="minutes"))
         if self.souvenir_chance > 1:
-            raise ValueError("в разделе trips souvenir_chance должно быть от 0 до 1")
+            raise ValueError(tr("error.share", section="trips", name="souvenir_chance"))
 
 
 class TripState(str, Enum):
@@ -78,7 +79,12 @@ class Trip:
 
     @property
     def place(self):
-        return next(place for end, place in PLACES if self.share <= end)
+        return tr("place." + next(place for end, place in PLACES if self.share <= end))
+
+    @property
+    def tale(self):
+        """История на языке программы: в базе лежит исходный текст."""
+        return tx(self.story)
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,14 @@ class Souvenir:
     id: str
     title: str
     about: str
+
+    @property
+    def name(self):
+        return tx(self.title)
+
+    @property
+    def note(self):
+        return tx(self.about)
 
 
 @dataclass(frozen=True)
@@ -117,13 +131,13 @@ def plan_trip(length, rule, stories, souvenirs, recent, owned, rng):
 
 def left_text(seconds):
     """Остаток похода. Меньше минуты не бывает: он вот-вот вернётся."""
-    return format_duration(max(seconds, 60)).removesuffix(" 0 мин")  # «1 ч»
+    return format_brief(max(seconds, 60))
 
 
 def loot_text(trip, souvenir=None):
     """«35 монет и сувенир «Компас»»"""
     coins = format_coins(round(trip.coins))
-    return f"{coins} и сувенир «{souvenir.title}»" if souvenir else coins
+    return tr("trip.loot", coins=coins, souvenir=souvenir.name) if souvenir else coins
 
 
 def load_trips(path=TRIPS_PATH):
@@ -135,11 +149,11 @@ def load_trips(path=TRIPS_PATH):
         )
         stories = {name: _stories(name, section) for name, section in data.items()}
         if COMMON not in stories:
-            raise ValueError(f"не хватает раздела [{COMMON}]")
+            raise ValueError(tr("error.no_section", name=COMMON))
         if len({item.id for item in souvenirs}) < len(souvenirs):
-            raise ValueError("у двух сувениров одинаковый id")
+            raise ValueError(tr("error.same_souvenirs"))
     except KeyError as error:
-        raise TripsError(f"не хватает раздела или поля {error}") from error
+        raise TripsError(tr("error.missing_field", name=error)) from error
     except (OSError, ValueError, TypeError, AttributeError) as error:
         raise TripsError(str(error)) from error
     return TripTexts(stories, souvenirs)
@@ -148,10 +162,10 @@ def load_trips(path=TRIPS_PATH):
 def _stories(name, section):
     texts = section["stories"]
     if not isinstance(texts, list) or not all(isinstance(t, str) and t.strip() for t in texts):
-        raise ValueError(f"в разделе [{name}] stories — это список историй в кавычках")
+        raise ValueError(tr("error.stories", section=name))
     if len(set(texts)) < MIN_STORIES:
-        raise ValueError(f"в разделе [{name}] нужно хотя бы {MIN_STORIES} разные истории")
+        raise ValueError(tr("error.few_stories", section=name, n=MIN_STORIES))
     for text in texts:
         if len(text) > MAX_STORY:
-            raise ValueError(f"в разделе [{name}] история длиннее {MAX_STORY} знаков: «{text[:40]}…»")
+            raise ValueError(tr("error.story_long", section=name, n=MAX_STORY, text=text[:40]))
     return tuple(texts)

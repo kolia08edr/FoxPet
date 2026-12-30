@@ -7,8 +7,13 @@ from datetime import datetime, timedelta
 from enum import Enum
 
 from fox.core.categories import Category, normalize_program
+from fox.core.i18n import tr, tx
 
-FREQUENCY_NAMES = {"rare": "Редко", "usual": "Обычно", "often": "Часто"}
+FREQUENCIES = ("rare", "usual", "often")
+
+
+def frequency_name(frequency):
+    return tr(f"frequency.{frequency}")
 
 
 @dataclass(frozen=True)
@@ -35,14 +40,14 @@ class CharacterRule:
 
     def __post_init__(self):
         if max(self.morning_from, self.morning_to, self.night_from, self.night_to) > 24:
-            raise ValueError("в разделе character часы должны быть от 0 до 24")
+            raise ValueError(tr("error.hours"))
         for name in ("touch_chance", "boss_low_share"):
             if getattr(self, name) > 1:
-                raise ValueError(f"в разделе character {name} должно быть от 0 до 1")
+                raise ValueError(tr("error.share", section="character", name=name))
         for name in ("remark_pause_minutes", "same_topic_pause_minutes"):
             value = getattr(self, name)
-            if not isinstance(value, dict) or set(value) != set(FREQUENCY_NAMES):
-                raise ValueError(f"в разделе character {name} должно содержать rare, usual и often")
+            if not isinstance(value, dict) or set(value) != set(FREQUENCIES):
+                raise ValueError(tr("error.frequencies", name=name))
 
 
 def in_hours(now, first, last):
@@ -325,4 +330,4 @@ class Remarks:
             self._used.remove(text)
         self._used.append(text)
         del self._used[:-self.MAX_USED]
-        return text.format(boss=facts.boss, item=facts.item, days=facts.days, left=facts.left)
+        return tx(text).format(boss=facts.boss, item=facts.item, days=facts.days, left=facts.left)

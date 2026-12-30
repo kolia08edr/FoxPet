@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from datetime import date
 
+from fox.core.i18n import tr
+
 
 @dataclass(frozen=True)
 class Season:
@@ -24,5 +26,5 @@ def parse_day(text):
         day, month = (int(part) for part in text.split("."))
         date(2024, month, day)  # високосный год, чтобы подошло и 29 февраля
     except (ValueError, AttributeError):
-        raise ValueError(f"нужна дата вида 20.12, а не {text!r}") from None
+        raise ValueError(tr("error.date", text=repr(text))) from None
     return month, day

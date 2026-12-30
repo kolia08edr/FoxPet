@@ -245,7 +245,7 @@ def test_messages_are_silent_while_a_game_is_open(desk, monkeypatch):
     played, said = [], []
     monkeypatch.setattr("fox.app.sound.play", played.append)
     app = SimpleNamespace(
-        pet=desk.window.pet, pet_window=desk.window,
+        pet=desk.window.pet, pet_window=desk.window, voice=desk.window, _say=said.append,
         bubble=SimpleNamespace(say=said.append),
         character=SimpleNamespace(quiet=lambda: None),
         reminders=SimpleNamespace(preferences=SimpleNamespace(sounds=True)),
@@ -264,7 +264,7 @@ def test_bell_is_silent_during_focus_and_games(desk, monkeypatch):
     rung = []
     monkeypatch.setattr("fox.app.sound.play_if_silent", rung.append)
     app = SimpleNamespace(
-        pet_window=desk.window, focus=SimpleNamespace(active=False),
+        pet_window=desk.window, voice=desk.window, focus=SimpleNamespace(active=False),
         reminders=SimpleNamespace(preferences=SimpleNamespace(sounds=True)),
     )
     app._play = lambda *args: FoxApp._play(app, *args)

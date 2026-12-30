@@ -4,7 +4,7 @@ from datetime import date
 
 from PySide6.QtCore import QObject, Signal
 
-from fox.core.achievements import AchievementKind, achievements_text, gift_text, newly_earned
+from fox.core.achievements import AchievementKind, newly_earned, news_text
 from fox.core.tracker import Status
 from fox.reminder_service import PRESENT_SECONDS
 
@@ -58,7 +58,7 @@ class RewardService(QObject):
         today = self._today()
         new = newly_earned(self._balance.achievements, self.facts(), self._earned)
         if new:
-            self._db.add_achievements(new, today, achievements_text(new))
+            self._db.add_achievements(new, today)
             self._earned |= {item.id for item in new}
         gifts = self._give_gifts(today)
         if new or gifts:
@@ -76,7 +76,7 @@ class RewardService(QObject):
         owned = self._game.owned()
         gifts = [item for item in self._balance.items if item.gift and item.id not in owned]
         for item in gifts:
-            self._db.give(item, gift_text(item))
+            self._db.give(item)
         return bool(gifts)
 
     def _observed(self, observation):
@@ -89,5 +89,6 @@ class RewardService(QObject):
             return
         news, self._news = self._news, []
         self._db.save_news([])
-        for text in news:
-            self.announced.emit(text)
+        for entry in news:
+            if text := news_text(entry, self._balance.achievements, self._balance.items):
+                self.announced.emit(text)

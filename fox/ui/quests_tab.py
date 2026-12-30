@@ -5,23 +5,24 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from fox.core.quests import REPEAT_NAMES, Repeat
-from fox.core.skills import SKILL_NAMES, Skill
+from fox.core.i18n import number, tr
+from fox.core.quests import Repeat, repeat_name
+from fox.core.skills import Skill, skill_name
 from fox.core.tasks import progress_text as task_text
 from fox.core.text import format_coins, format_days, format_duration
 from fox.ui.achievement_box import AchievementBox
 from fox.ui.boss_box import BossBox
 
-DONE = "Выполнено ✓"
-
 
 def progress_text(state):
     quest = state.quest
     if state.done:
-        return DONE
+        return tr("quests.done")
     if quest.breaks:
-        return f"{int(state.progress)} из {quest.breaks}"
-    return f"{format_duration(state.progress)} из {format_duration(quest.target)}"
+        return tr("goal.progress", ready=int(state.progress), needed=quest.breaks)
+    return tr(
+        "goal.progress", ready=format_duration(state.progress), needed=format_duration(quest.target)
+    )
 
 
 class QuestsTab(QScrollArea):
@@ -45,7 +46,7 @@ class QuestsTab(QScrollArea):
         layout.addWidget(self.streak_label)
         layout.addWidget(self.streak_hint)
 
-        self.task_box = QGroupBox("Задание дня")
+        self.task_box = QGroupBox(tr("quests.task"))
         task_grid = QGridLayout(self.task_box)
         self.task_label, self.task_reward = QLabel(), QLabel()
         self.task_label.setWordWrap(True)
@@ -54,8 +55,8 @@ class QuestsTab(QScrollArea):
         self.task_bar.setRange(0, 100)
         self.task_progress = QLabel()
         self.task_progress.setEnabled(False)
-        self.task_button = QPushButton("Заменить")
-        self.task_button.setToolTip("Другое задание. Менять можно один раз в день.")
+        self.task_button = QPushButton(tr("quests.replace"))
+        self.task_button.setToolTip(tr("quests.replace_hint"))
         self.task_button.clicked.connect(self._replace_task)
         task_grid.addWidget(self.task_label, 0, 0)
         task_grid.addWidget(self.task_reward, 0, 1)
@@ -66,18 +67,15 @@ class QuestsTab(QScrollArea):
         layout.addWidget(self.task_box)
 
         self._grids = {}
-        for key, title in (("day", "Ежедневные"), ("week", "Недельные"), ("custom", "Мои квесты")):
-            box = QGroupBox(title)
+        for key in ("day", "week", "custom"):
+            box = QGroupBox(tr(f"quests.{key}"))
             box_layout = QVBoxLayout(box)
             grid = QGridLayout()
             box_layout.addLayout(grid)
             if key == "custom":
                 box_layout.addLayout(self._build_form())
-                number, coins = quests.custom_limits
-                hint = QLabel(
-                    f"Награду в день дают первые {number:g} своих квестов, "
-                    f"монет за них не больше {coins:g}."
-                )
+                limit, coins = quests.custom_limits
+                hint = QLabel(tr("quests.limits", number=number(limit), coins=number(coins)))
                 hint.setEnabled(False)
                 box_layout.addWidget(hint)
             self._grids[key] = grid
@@ -97,16 +95,16 @@ class QuestsTab(QScrollArea):
 
     def _build_form(self):
         row = QHBoxLayout()
-        self.title_edit = QLineEdit(placeholderText="Новый квест, например: разобрать стол")
+        self.title_edit = QLineEdit(placeholderText=tr("quests.example"))
         self.title_edit.setMaxLength(80)
         self.title_edit.returnPressed.connect(self._add)
         self.repeat_box, self.skill_box = QComboBox(), QComboBox()
         for repeat in Repeat:
-            self.repeat_box.addItem(REPEAT_NAMES[repeat], repeat.value)
+            self.repeat_box.addItem(repeat_name(repeat), repeat.value)
         for skill in Skill:
             if skill is not Skill.HEALTH:  # здоровье растёт только за перерывы
-                self.skill_box.addItem(SKILL_NAMES[skill], skill.value)
-        self.add_button = QPushButton("Добавить")
+                self.skill_box.addItem(skill_name(skill), skill.value)
+        self.add_button = QPushButton(tr("button.add"))
         self.add_button.clicked.connect(self._add)
         row.addWidget(self.title_edit, stretch=1)
         for widget in (self.repeat_box, self.skill_box, self.add_button):
@@ -122,10 +120,10 @@ class QuestsTab(QScrollArea):
             return
         self._activity.tracker.flush()
         streak = self._quests.current_streak()
-        self.streak_label.setText(f"Серия: {format_days(streak)}")
+        self.streak_label.setText(tr("quests.streak", days=format_days(streak)))
         self.streak_hint.setText(
-            f"Лучшая: {format_days(self._quests.streak.best)}. День засчитывается "
-            f"за {self._quests.streak_minutes:g} минут полезных дел"
+            tr("quests.streak_hint", best=format_days(self._quests.streak.best),
+               minutes=number(self._quests.streak_minutes))
         )
         self._show_task()
         self.achievement_box.refresh()
@@ -143,7 +141,7 @@ class QuestsTab(QScrollArea):
                 bar.setFormat(progress_text(state))
             else:
                 button.setEnabled(not state.done)
-                button.setText(DONE if state.done else "Готово")
+                button.setText(tr("quests.done" if state.done else "button.done"))
 
     def _show_task(self):
         if not self.isVisible():
@@ -153,12 +151,12 @@ class QuestsTab(QScrollArea):
         if found is None:
             return
         task, facts, done, replaceable = found
-        self.task_label.setText(task.title)
+        self.task_label.setText(task.name)
         self.task_reward.setText(f"+{format_coins(self._daily.task_coins)}")
         self.task_bar.setValue(100 if done else int(task.share(facts) * 100))
-        self.task_bar.setFormat(DONE if done else "%p%")
+        self.task_bar.setFormat(tr("quests.done") if done else "%p%")
         self.task_progress.setVisible(not done)
-        self.task_progress.setText(f"Сделано: {task_text(task, facts)}")
+        self.task_progress.setText(tr("quests.task_ready", progress=task_text(task, facts)))
         self.task_button.setVisible(replaceable)
 
     def _replace_task(self):
@@ -174,14 +172,14 @@ class QuestsTab(QScrollArea):
             quest = state.quest
             grid = self._grids["custom" if quest.manual else quest.repeat.value]
             row = grid.rowCount()
-            title = QLabel(quest.title)
+            title = QLabel(quest.name)
             title.setWordWrap(True)
             grid.addWidget(title, row, 0)
-            reward = QLabel(f"+{quest.experience:g}, {SKILL_NAMES[quest.skill].lower()}")
+            reward = QLabel(f"+{quest.experience:g}, {skill_name(quest.skill).lower()}")
             reward.setEnabled(False)
             if quest.manual:
-                grid.addWidget(QLabel(REPEAT_NAMES[quest.repeat]), row, 1)
-                done, remove = QPushButton(), QPushButton("Удалить")
+                grid.addWidget(QLabel(repeat_name(quest.repeat)), row, 1)
+                done, remove = QPushButton(), QPushButton(tr("button.remove"))
                 done.clicked.connect(lambda _=False, q=quest: self._quests.complete_manual(q))
                 remove.clicked.connect(lambda _=False, q=quest: self._remove(q))
                 grid.addWidget(reward, row, 2)

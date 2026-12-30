@@ -43,6 +43,7 @@ class State(str, Enum):
     FIND = "find"  # выкапывает монетку, у каждого вида по-своему
     CHEST = "chest"  # сидит с сундуком и ждёт, когда на него нажмут
     TREASURE = "treasure"  # сундук открылся
+    REST = "rest"  # лежит, пока бодрствует другой питомец
 
 
 # Ответы на прикосновения: доигрываются до конца, другие занятия их не обрывают.
@@ -56,6 +57,7 @@ HUNT = GAZING | {State.CATCH, State.FLOP}
 GAP = 0.65  # ближе к курсору сам не подходит, чтобы не попасть под щелчок; в размерах питомца
 UP = 1.1  # курсор выше стольких размеров — смотрит вверх
 FLIGHT = 0.85  # какую долю прыжка он в воздухе
+CALM = {State.STAND, State.REST}  # можно позвать на что угодно
 LEAVE_TIME = 40.0  # дольше до края экрана не идёт: просто пропадает
 
 
@@ -118,6 +120,7 @@ class PetConfig:
     butterfly_run: tuple = (0.7, 3.08)  # с какой по какую секунду бежит за бабочкой
     butterfly_speed: float = 60.0
     music_time: float = 5.76
+    rest_time: tuple = (20.0, 60.0)
     find_time: float = 2.99
     chest_time: float = 45.0  # столько сидит с сундуком, потом принесёт его ещё раз
     treasure_time: float = 2.4
@@ -185,6 +188,12 @@ class Pet:
         self._plan = None  # занятие, ради которого он сначала отходит от края
         self._awake = 0.0  # сколько секунд не спал
         self._nap_luck = self.rng.random()
+        # Когда питомцев двое (fox/core/pair.py).
+        self.resting = False  # сейчас бодрствует другой: этот сидит, лежит и спит, но не ходит
+        self.neighbour = None  # другой Pet, если он на экране
+        self.space = 0.0  # ближе скольких пикселей к соседу не останавливается
+        self.keep_off = ()  # точки (x, y), которые нельзя закрывать: курсор и место ввода
+        self._errand = None  # идёт к соседу: (x, что там сделает)
 
     @property
     def busy(self):
@@ -361,7 +370,7 @@ class Pet:
         Если здесь тесно, сначала отходит от края. От книги отрывается, а потом к ней вернётся.
         """
         reading = self.state is State.STUDY and self.forced_state is State.STUDY
-        idle = self.state is State.STAND and not self.forced_state  # на бегу не начинает
+        idle = self.state in CALM and not self.forced_state  # на бегу не начинает
         if self.motion is not Motion.GROUND or not (idle or reading):
             return False
         target = self._spot(state, half)
@@ -379,8 +388,8 @@ class Pet:
     def offer_chest(self, may_leave_book=False):
         """Садится с сундуком. False, если занят."""
         reading = self.state is State.STUDY and self.forced_state is State.STUDY and may_leave_book
-        idle = self.state in (State.STAND, State.WALK) and not self.forced_state
-        if self.motion is not Motion.GROUND or self._plan or not (idle or reading):
+        idle = self.state in CALM | {State.WALK} and not self.forced_state
+        if self.motion is not Motion.GROUND or self._plan or self._errand or not (idle or reading):
             return False
         self._enter(State.CHEST)
         return True
@@ -425,7 +434,7 @@ class Pet:
         """Появляется на полу у края монитора и вбегает внутрь."""
         self.platforms = list(platforms)
         self.x, self.y = float(x), float(y)
-        self.lift, self._inside = 0.0, None
+        self.lift, self._inside, self._errand = 0.0, None, None
         self._dizzy, self._sleepy = 0.0, False
         floors = [p for p in self.platforms if p.id == FLOOR_ID]
         self._land(min(floors, key=self._floor_distance))
@@ -433,6 +442,118 @@ class Pet:
         self._enter(State.WALK)
         self._time_left = self.config.run_in_time
         self._speed = self.config.chase_speed
+
+    # --- когда питомцев двое ------------------------------------------------
+
+    def set_resting(self, resting):
+        """Его очередь отдыхать или бодрствовать. Начатое занятие доигрывает."""
+        self.resting = resting
+        if resting and self.free and self.state is State.WALK and not self.crowded:
+            self._enter(State.STAND)
+
+    @property
+    def free(self):
+        """Ничем не занят: просто стоит, лежит или гуляет."""
+        idle = self.state in CALM | {State.WALK} and not self.forced_state
+        return self.motion is Motion.GROUND and idle and not (self._plan or self._errand)
+
+    @property
+    def on_errand(self):
+        return self._errand is not None
+
+    @property
+    def crowded(self):
+        """Стоит там же, где сосед."""
+        other = self.neighbour
+        return (
+            other is not None and abs(self.y - other.y) < self.space
+            and abs(self.x - other.x) < self.space
+        )
+
+    def appear(self, x, y):
+        """Оказывается в этом месте и встаёт на поверхность под ним."""
+        self.x, self.y = float(x), float(y)
+        self._exit = self._inside = None
+        self._start_fall()
+
+    @property
+    def _yields(self):
+        """Уступает место соседу. Отходит только один, иначе они так и шли бы рядом."""
+        other = self.neighbour
+        if not self.crowded or other.on_errand:  # тот только пробегает мимо
+            return False
+        if other.state not in CALM | {State.WALK} or other.forced_state:
+            return True
+        if self.resting != other.resting:
+            return other.resting
+        return id(self) < id(other)
+
+    def go_to(self, x, then, speed=None):
+        """Идёт по своей поверхности к x и там начинает then. False, если занят."""
+        if not self.free:
+            return False
+        self._enter(State.WALK)
+        self._time_left = math.inf
+        margin = self._margin(self.platform)
+        x = min(max(float(x), self.platform.left + margin), self.platform.right - margin)
+        self._errand = x, then
+        self._speed = speed or self.config.walk_speed
+        return True
+
+    def answer(self, state):
+        """Отвечает соседу: поворачивается к нему и делает то же, что и он."""
+        if not self.free:
+            return False
+        self._face_neighbour()
+        self._enter(state)
+        return True
+
+    def _face_neighbour(self):
+        if self.neighbour is not None and self.neighbour.x != self.x:
+            self.facing = 1 if self.neighbour.x > self.x else -1
+
+    def _run_errand(self, dt):
+        x, then = self._errand
+        step = self._speed * dt
+        if abs(x - self.x) > step:
+            self.facing = 1 if x > self.x else -1
+            self.x += self.facing * step
+            if self.platform.holds(self.x):
+                return
+            x = self.x = min(max(self.x, float(self.platform.left)), float(self.platform.right))
+        self.x = float(x)
+        self._face_neighbour()
+        self._enter(then)
+
+    def _make_room(self):
+        """Отходит от соседа, а если за спиной край — мимо него на другую сторону."""
+        apart = self.x - self.neighbour.x
+        side = (-1 if self.resting else 1) if abs(apart) < 1 else (1 if apart > 0 else -1)
+        if self._ahead(side) < self.space - abs(apart) + self._margin(self.platform):
+            side = -side
+        self._enter(State.WALK)
+        self.facing = side
+        self._time_left = 0.0  # остановится, как только место освободится
+
+    def _covers(self, reach):
+        """Точка, которую он закрывает или закроет через reach пикселей впереди."""
+        for x, y in self.keep_off:
+            if -self.space * 0.2 < self.y - y < self.space * 1.2:
+                ahead = (x - self.x) * self.facing
+                if -self.space * 0.6 < ahead < self.space * 0.6 + reach:
+                    return x, y
+        return None
+
+    def _turns_back(self):
+        """Впереди курсор, место ввода или сосед у самого края: дальше не идёт."""
+        if (point := self._covers(self.space * 0.2)) and (point[0] - self.x) * self.facing > 0:
+            return True
+        other = self.neighbour
+        if other is None or self.crowded or abs(self.y - other.y) >= self.space:
+            return False
+        near = 0 < (other.x - self.x) * self.facing < self.space * 1.1
+        beyond = self._ahead(self.facing) - abs(other.x - self.x)
+        return near and beyond < self.space + self._margin(self.platform)
 
     # --- поход ------------------------------------------------------------
 
@@ -540,7 +661,7 @@ class Pet:
         self._fall_speed = 0.0
         self._high = None
         self.state = State.STAND
-        self._plan = None
+        self._plan = self._errand = None
 
     def _land(self, platform):
         self.motion = Motion.GROUND
@@ -636,7 +757,7 @@ class Pet:
         if state not in HUNT:
             self._prey = None
         self.state = state
-        self._plan = None
+        self._plan = self._errand = None
         self._speed = config.walk_speed
         if state not in REACTIONS and state not in (State.HANG, State.HANG_DIZZY):
             self._sleepy = False
@@ -644,6 +765,8 @@ class Pet:
             self._time_left = self.rng.uniform(*config.stand_time)
         elif state is State.WALK:
             self._time_left = self.rng.uniform(*config.walk_time)
+        elif state is State.REST:
+            self._time_left = self.rng.uniform(*config.rest_time)
         elif state is State.SLEEP:
             self._time_left = self.naps.length(self.rng.random())
             self._awake, self._nap_luck = 0.0, self.rng.random()
@@ -674,6 +797,11 @@ class Pet:
         if self._plan:
             self._approach(dt)
             return
+        if self._errand:
+            self._run_errand(dt)
+            return
+        if self.state in CALM and not self.forced_state and self._yields:
+            self._make_room()
         if self.state is not State.SLEEP and not self.forced_state:
             self._awake += dt
         if self.state is State.WALK and not self._walk(dt):
@@ -691,7 +819,8 @@ class Pet:
             self.calm()
             return
         self._time_left -= dt
-        if self._time_left <= 0:
+        passing = self.state is State.WALK and (self._yields or self._covers(0) is not None)
+        if self._time_left <= 0 and not passing:
             self._choose_next()
 
     def _choose_next(self):
@@ -712,6 +841,8 @@ class Pet:
         else:
             if self.naps.due(self._awake, self._nap_luck):
                 self._enter(State.YAWN)
+            elif self.resting:
+                self._enter(State.REST)
             elif self.rng.random() < 0.28 and self._try_jump():
                 return
             else:
@@ -853,6 +984,10 @@ class Pet:
         """Шаг по поверхности. False — если питомец с неё спрыгнул."""
         platform = self.platform
         margin = self._margin(platform)
+        if self.space and self._turns_back():
+            self.facing = -self.facing
+            if self._turns_back():  # с обеих сторон занято
+                return True
         self.x += self.facing * self._speed * dt
         left, right = platform.left + margin, platform.right - margin
         if (self.facing > 0 and self.x < right) or (self.facing < 0 and self.x > left):

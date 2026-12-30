@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion, QTransform
 
+from fox.core.i18n import tr
 from fox.core.items import Look
 from fox.paths import ASSETS_DIR
 
@@ -76,6 +77,7 @@ def load_animations(size, look=Look()):
         result[state] = Animation(
             right, [f.transformed(mirror) for f in right], info["frame_ms"], info.get("poses", 1)
         )
+    result.setdefault("rest", result.get("lounge"))  # отдыхает так же, как после игры с курсором
     return result
 
 
@@ -103,7 +105,7 @@ def portrait(body, size):
 def _load_strip(path, source):
     strip = QPixmap(str(path))
     if strip.isNull() or strip.height() != source or strip.width() % source:
-        raise ValueError(f"Спрайт {path.name}: нужны кадры {source}x{source} в один ряд")
+        raise ValueError(tr("error.sprite", name=path.name, size=source))
     return strip
 
 
@@ -137,14 +139,14 @@ def snowy(house, index):
 def load_item(item_id):
     pixmap = QPixmap(str(ITEMS_DIR / f"{item_id}.png"))
     if pixmap.isNull():
-        raise ValueError(f"Нет картинки вещи: {item_id}.png")
+        raise ValueError(tr("error.no_item", name=item_id))
     return pixmap
 
 
 def load_souvenir(souvenir_id):
     pixmap = QPixmap(str(SOUVENIRS_DIR / f"{souvenir_id}.png"))
     if pixmap.isNull():
-        raise ValueError(f"Нет картинки сувенира: {souvenir_id}.png")
+        raise ValueError(tr("error.no_souvenir", name=souvenir_id))
     return pixmap
 
 

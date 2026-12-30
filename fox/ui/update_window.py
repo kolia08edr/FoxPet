@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fox.core.i18n import tr
 from fox.update_service import UpdateState
 
 
@@ -13,51 +14,45 @@ def status_text(updates):
     if updates.error:
         return updates.error
     if state is UpdateState.CHECKING:
-        return "Проверяю…"
+        return tr("update.checking")
     if state is UpdateState.LATEST:
-        return "У вас последняя версия."
+        return tr("update.latest")
     if state is UpdateState.FOUND:
-        return f"Есть новая версия {release.version} ({release.size / 2**20:.0f} МБ)."
+        return tr("update.found", version=release.version, size=f"{release.size / 2**20:.0f}")
     if state is UpdateState.DOWNLOADING:
-        return f"Скачиваю версию {release.version}…"
+        return tr("update.downloading", version=release.version)
     if state is UpdateState.READY:
-        return f"Версия {release.version} скачана и проверена."
+        return tr("update.ready", version=release.version)
     if state is UpdateState.INSTALLING:
-        return "Программа сейчас перезапустится…"
+        return tr("update.installing")
     if updates.result:
         return result_text(updates.result)
-    return "Нажмите кнопку, чтобы узнать, есть ли новая версия."
+    return tr("update.start")
 
 
 def result_text(result):
     if not result.get("ok"):
-        return f"Обновиться не получилось, работает прежняя версия. {result.get('reason', '')}".strip()
-    text = f"Готово, программа обновлена до версии {result.get('to')}."
+        return tr("update.failed", reason=result.get("reason", "")).strip()
+    text = tr("update.done", version=result.get("to"))
     if result.get("saved"):
-        text += (
-            f"\nФайлы, которые вы меняли, сохранены в папке программы: «{result['saved']}». "
-            "Сейчас работают новые."
-        )
+        text += "\n" + tr("update.saved", folder=result["saved"])
     return text
 
 
 def note_text(updates, focus):
     lines = []
     if not updates.can_install:
-        lines.append(
-            "Программа запущена из исходников, поэтому установить обновление отсюда нельзя."
-        )
+        lines.append(tr("update.sources"))
     elif updates.state in (UpdateState.FOUND, UpdateState.DOWNLOADING, UpdateState.READY):
-        lines.append("Прогресс и настройки сохранятся. Программа закроется и запустится снова.")
+        lines.append(tr("update.keeps"))
         if focus.active:
-            lines.append("Сейчас идёт фокус-сессия: обновление прервёт её без бонуса.")
+            lines.append(tr("update.focus"))
     if updates.state is UpdateState.READY and updates.changed_files:
         names = ", ".join(updates.changed_files[:5])
         more = len(updates.changed_files) - 5
-        lines.append(
-            f"Вы меняли файлы: {names}{f' и ещё {more}' if more > 0 else ''}. "
-            "Они заменятся новыми, а ваши копии останутся в папке программы."
-        )
+        if more > 0:
+            names = tr("update.more", names=names, n=more)
+        lines.append(tr("update.changed", names=names))
     return "\n".join(lines)
 
 
@@ -67,11 +62,11 @@ class UpdateWindow(QWidget):
         self._updates = updates
         self._focus = focus
         self._agreed = False  # согласие прервать фокус-сессию
-        self.setWindowTitle("Обновление FoxPet")
+        self.setWindowTitle(tr("update.title"))
         self.setWindowIcon(icon)
         self.resize(520, 380)
         layout = QVBoxLayout(self)
-        self.version_label = QLabel(f"Версия {updates.version}")
+        self.version_label = QLabel(tr("settings.version", version=updates.version))
         font = self.version_label.font()
         font.setPointSize(round(font.pointSize() * 1.4))
         font.setBold(True)
@@ -82,11 +77,11 @@ class UpdateWindow(QWidget):
         self.notes = QPlainTextEdit(readOnly=True)
         self.bar = QProgressBar()
         row = QHBoxLayout()
-        self.check_button = QPushButton("Проверить обновления")
+        self.check_button = QPushButton(tr("update.check"))
         self.check_button.clicked.connect(lambda: updates.check())
-        self.update_button = QPushButton("Обновить")
+        self.update_button = QPushButton(tr("button.update"))
         self.update_button.clicked.connect(self._update)
-        self.cancel_button = QPushButton("Отменить")
+        self.cancel_button = QPushButton(tr("update.cancel"))
         self.cancel_button.clicked.connect(lambda: updates.cancel())
         row.addWidget(self.check_button)
         row.addStretch()
@@ -148,10 +143,10 @@ class UpdateWindow(QWidget):
 
     def _confirm(self):
         dialog = QMessageBox(self)
-        dialog.setWindowTitle("Идёт фокус-сессия")
-        dialog.setText("Обновление прервёт фокус-сессию, бонуса за неё не будет.")
-        update = dialog.addButton("Обновить", QMessageBox.ButtonRole.AcceptRole)
-        later = dialog.addButton("Позже", QMessageBox.ButtonRole.RejectRole)
+        dialog.setWindowTitle(tr("update.focus_title"))
+        dialog.setText(tr("update.focus_ask"))
+        update = dialog.addButton(tr("button.update"), QMessageBox.ButtonRole.AcceptRole)
+        later = dialog.addButton(tr("button.later"), QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(later)
         dialog.setEscapeButton(later)
         dialog.exec()

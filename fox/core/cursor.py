@@ -3,6 +3,8 @@
 import random
 from dataclasses import dataclass
 
+from fox.core.checks import check_range
+from fox.core.i18n import tr
 from fox.core.pet import GAP
 
 
@@ -16,13 +18,10 @@ class CursorRule:
 
     def __post_init__(self):
         if self.chance > 1:
-            raise ValueError("в разделе cursor chance должно быть от 0 до 1")
+            raise ValueError(tr("error.share", section="cursor", name="chance"))
         for name in ("pause_minutes", "study_pause_minutes"):
             value = getattr(self, name)
-            if not isinstance(value, dict) or set(value) != {"from", "to"}:
-                raise ValueError(f"в разделе cursor {name} должно содержать from и to")
-            if value["from"] > value["to"]:
-                raise ValueError(f"в разделе cursor {name}: from не должно быть больше to")
+            check_range("cursor", name, value)
 
 
 class CursorPlay:

@@ -6,6 +6,7 @@ from enum import Enum
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from fox import updater
+from fox.core.i18n import tr
 from fox.core.update import UpdateError, is_newer, parse_release
 from fox.paths import FROZEN, ROOT
 from fox.version import VERSION
@@ -97,7 +98,7 @@ class UpdateService(QObject):
             except UpdateError as error:
                 self._finished.emit(None, failed, str(error))
             except Exception:
-                self._finished.emit(None, failed, "Что-то пошло не так. Попробуйте ещё раз.")
+                self._finished.emit(None, failed, tr("update.unknown"))
 
         threading.Thread(target=job, daemon=True).start()
 

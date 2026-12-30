@@ -28,7 +28,8 @@ from fox.reward_service import RewardService
 from fox.storage.database import Database
 from fox.system import autostart
 from fox.system.sound import SOUNDS_DIR
-from fox.ui.quests_tab import DONE, QuestsTab
+from fox.core.i18n import tr
+from fox.ui.quests_tab import QuestsTab
 
 MONDAY = date(2026, 12, 21)
 
@@ -202,7 +203,7 @@ def test_quests_tab(world):
     tab.add_button.click()
     row = tab.rows["custom:1"][1]
     row.click()
-    assert row.text() == DONE and not row.isEnabled()
+    assert row.text() == tr("quests.done") and not row.isEnabled()
     skills = [tab.skill_box.itemData(i) for i in range(tab.skill_box.count())]
     assert Skill.HEALTH.value not in skills
     task, *_ = daily.task()

@@ -41,6 +41,9 @@ class CoinWindow(QWidget):
         self._frames = {}
         self._timer = QTimer(self, interval=FRAME_MS)
         self._timer.timeout.connect(self._shine)
+        self.watch(pet_window)
+
+    def watch(self, pet_window):
         pet_window.scanned.connect(self.check)
         pet_window.hidden.connect(self.check)
 
@@ -49,8 +52,9 @@ class CoinWindow(QWidget):
         """Лежит или вот-вот ляжет."""
         return bool(self._value)
 
-    def drop(self, value):
-        """Кладёт монетку туда, где она на рисунке."""
+    def drop(self, value, pet_window=None):
+        """Кладёт монетку туда, где она на рисунке. pet_window — кто её выкопал."""
+        self._pet_window = pet_window or self._pet_window
         pet = self._pet_window.pet
         size = self._pet_window.pixels()
         self._value = value

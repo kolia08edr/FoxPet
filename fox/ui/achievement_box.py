@@ -2,12 +2,13 @@
 
 from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QProgressBar
 
+from fox.core.i18n import number, tr
 from fox.core.text import format_coins
 
 
 class AchievementBox(QGroupBox):
     def __init__(self, rewards):
-        super().__init__("Достижения")
+        super().__init__(tr("achievement.title"))
         self._rewards = rewards
         self.bars = {}  # id достижения -> полоска
         grid = QGridLayout(self)
@@ -20,12 +21,11 @@ class AchievementBox(QGroupBox):
             for label in (condition, reward):
                 label.setEnabled(False)
             bar.setRange(0, item.goal)
-            for column, widget in enumerate((QLabel(item.title), condition, bar, reward)):
+            for column, widget in enumerate((QLabel(item.name), condition, bar, reward)):
                 grid.addWidget(widget, row, column)
             self.bars[item.id] = bar
         hint = QLabel(
-            f"В счёт идут полные фокус-сессии от {rewards.focus_minutes:g} минут и перерывы, "
-            "за которые выросло здоровье."
+            tr("achievement.hint", minutes=number(rewards.focus_minutes))
         )
         hint.setWordWrap(True)
         hint.setEnabled(False)
@@ -42,4 +42,4 @@ class AchievementBox(QGroupBox):
         for item, earned, progress in self._rewards.states():
             bar = self.bars[item.id]
             bar.setValue(item.goal if earned else min(progress, item.goal))
-            bar.setFormat("Получено ✓" if earned else f"{min(progress, item.goal)} / {item.goal}")
+            bar.setFormat(tr("achievement.earned") if earned else f"{min(progress, item.goal)} / {item.goal}")

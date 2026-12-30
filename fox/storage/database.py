@@ -2,18 +2,19 @@
 
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import fields
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from fox.core.skills import Skill
 from fox.core.bosses import Boss, Victory, rare_reward, strike
 from fox.core.income import Source
 from fox.core.categories import (
-    DEFAULT_RULES, Category, IdleLimits, IdleMode, Rule, missing_rules,
+    Category, IdleLimits, IdleMode, Rule, default_rules, missing_rules,
 )
 from fox.core.hero import Hero
+from fox.core.i18n import BASE
 from fox.core.quests import Repeat, Streak, period_key
 from fox.core.reminders import Preferences
 from fox.core.species import FIRST
@@ -114,8 +115,18 @@ MIGRATIONS = [
         done INTEGER NOT NULL DEFAULT 0
     );
     """,
+    """
+    CREATE TABLE growth (           -- сколько опыта получено за день
+        day TEXT NOT NULL,
+        skill TEXT NOT NULL,
+        experience REAL NOT NULL,
+        PRIMARY KEY (day, skill)
+    );
+    ALTER TABLE trips ADD COLUMN day TEXT;  -- когда вернулся; о прежних походах это неизвестно
+    """,
 ]
 NEW_RULES = 6  # с этой версией базы они добавляются, и только один раз
+GROWTH = 9  # с этой версии известно, когда рос опыт и возвращались из походов
 
 
 def is_new(path):
@@ -124,15 +135,30 @@ def is_new(path):
     return not path.exists() or not path.stat().st_size
 
 
+def stored_language(path):
+    """Язык из базы, ничего в ней не меняя. None, если базы нет.
+
+    До версии 1.6.0 программа была только на русском, и у прежних пользователей он остаётся.
+    """
+    if is_new(path):
+        return None
+    try:
+        with closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)) as db:
+            row = db.execute("SELECT value FROM settings WHERE key = 'language'").fetchone()
+        return json.loads(row[0]) if row else BASE
+    except (sqlite3.Error, ValueError):
+        return BASE
+
+
 class Database:
-    def __init__(self, path, species=None):
-        """species — id питомца для новой базы. На готовую базу не влияет."""
+    def __init__(self, path, species=None, language=None):
+        """species и language — питомец и язык для новой базы. На готовую не влияют."""
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         # isolation_level=None: транзакциями управляем сами, через _transaction.
         self._db = sqlite3.connect(path, isolation_level=None)
         self._db.execute("PRAGMA secure_delete = ON")  # удалённое затирается нулями
-        self._migrate(species)
+        self._migrate(species, language)
 
     def close(self):
         self._db.close()
@@ -147,18 +173,22 @@ class Database:
             raise
         self._db.execute("COMMIT")
 
-    def _migrate(self, species):
+    def _migrate(self, species, language):
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         for number, script in enumerate(MIGRATIONS[version:], version + 1):
             self._db.executescript(f"BEGIN; {script}")
             if number == 1 and species:  # вместе с базой, чтобы выбор не потерялся
                 self._save_setting("species", species)
+            if number == 1 and language:
+                self._save_setting("language", language)
             if number == NEW_RULES and version:
                 self._append_rules(missing_rules(self.rules()))
+            if number == GROWTH:
+                self._save_setting("growth_since", date.today().isoformat())
             self._db.execute(f"PRAGMA user_version = {number}")
             self._db.execute("COMMIT")
         if version == 0:
-            self.save_rules(DEFAULT_RULES)
+            self.save_rules(default_rules(self.language()))
 
     def _append_rules(self, rules):
         for r in rules:
@@ -214,6 +244,9 @@ class Database:
         with self._transaction():
             self._db.execute("DELETE FROM activity")
             self._db.execute("DELETE FROM breaks")
+            self._db.execute("DELETE FROM growth")
+            self._db.execute("UPDATE trips SET day = NULL")
+            self._save_setting("growth_since", today.isoformat())
             # Сегодняшние монеты нужны для дневных пределов, а закрытый сундук нужен только сегодня.
             self._db.execute("DELETE FROM income WHERE day < ?", (today.isoformat(),))
             self._db.execute("DELETE FROM chests WHERE opened AND day < ?", (today.isoformat(),))
@@ -227,11 +260,17 @@ class Database:
         rows = self._db.execute("SELECT skill, experience FROM skills")
         return {Skill(skill): value for skill, value in rows}
 
-    def add_experience(self, skill, amount):
+    def add_experience(self, skill, amount, day):
+        """Вызывается внутри транзакции."""
         self._db.execute(
             "INSERT INTO skills VALUES (?, ?)"
             " ON CONFLICT(skill) DO UPDATE SET experience = experience + excluded.experience",
             (skill.value, amount),
+        )
+        self._db.execute(
+            "INSERT INTO growth VALUES (?, ?, ?) ON CONFLICT(day, skill)"
+            " DO UPDATE SET experience = experience + excluded.experience",
+            (day.isoformat(), skill.value, amount),
         )
 
     @contextmanager
@@ -258,7 +297,7 @@ class Database:
             for category, seconds in rows:
                 gain = balance.experience(Category(category), seconds)
                 if gain:
-                    self.add_experience(*gain)
+                    self.add_experience(*gain, day)
                     useful += seconds
                 coins += balance.earned_coins(Category(category), seconds)
                 victories += self._strike_bosses(balance, Category(category), seconds, day)
@@ -267,6 +306,54 @@ class Database:
                 self.earn(Source.USEFUL, coins * self.factor(balance.bonus, day), day)
                 self._advance_trip(useful, day)
         return victories
+
+    # --- итоги недели -----------------------------------------------------
+
+    def growth_since(self):
+        """С какого дня известны рост навыков и даты походов."""
+        return date.fromisoformat(self._setting("growth_since", date.today().isoformat()))
+
+    def growth(self, first, last):
+        """{Skill: опыт} за эти дни."""
+        rows = self._db.execute(
+            "SELECT skill, SUM(experience) FROM growth WHERE day BETWEEN ? AND ? GROUP BY skill",
+            (first.isoformat(), last.isoformat()),
+        )
+        return {Skill(skill): amount for skill, amount in rows}
+
+    def income_between(self, first, last):
+        """Монеты за эти дни или None, если записей нет: до версии 1.5.0 их не вели."""
+        return self._db.execute(
+            "SELECT SUM(coins) FROM income WHERE day BETWEEN ? AND ?",
+            (first.isoformat(), last.isoformat()),
+        ).fetchone()[0]
+
+    def trips_between(self, first, last):
+        return self._db.execute(
+            "SELECT COUNT(*) FROM trips WHERE day BETWEEN ? AND ?",
+            (first.isoformat(), last.isoformat()),
+        ).fetchone()[0]
+
+    def quests_between(self, monday):
+        """Сколько квестов выполнено за неделю. У разовых квестов день не записан."""
+        days = [period_key(Repeat.DAY, monday + timedelta(days=i)) for i in range(7)]
+        return self._db.execute(
+            f"SELECT COUNT(*) FROM quests_done WHERE period IN ({', '.join('?' * 8)})",
+            (*days, period_key(Repeat.WEEK, monday)),
+        ).fetchone()[0]
+
+    def first_day(self):
+        """Самый ранний день истории или None."""
+        day = self._db.execute("SELECT MIN(day) FROM activity").fetchone()[0]
+        return date.fromisoformat(day) if day else None
+
+    def offered_week(self):
+        """Понедельник недели, итоги которой уже предлагали посмотреть."""
+        value = self._setting("offered_week", None)
+        return date.fromisoformat(value) if value else None
+
+    def save_offered_week(self, monday):
+        self._save_setting("offered_week", monday.isoformat())
 
     # --- походы -----------------------------------------------------------
 
@@ -283,7 +370,7 @@ class Database:
     def start_trip(self, trip):
         """False, если питомец уже в походе."""
         with self._transaction():
-            if self._away():
+            if self.away():
                 return False
             self._db.execute(
                 "INSERT INTO trips (length, needed, coins, story, souvenir) VALUES (?, ?, ?, ?, ?)",
@@ -307,7 +394,8 @@ class Database:
         """{id: сколько штук}"""
         return dict(self._db.execute("SELECT id, number FROM souvenirs"))
 
-    def _away(self):
+    def away(self):
+        """Есть ли незаконченный поход."""
         return self._db.execute("SELECT 1 FROM trips WHERE state = 'away'").fetchone() is not None
 
     def _advance_trip(self, seconds, day):
@@ -320,7 +408,9 @@ class Database:
         ).fetchone()
         if row is None:
             return
-        self._db.execute("UPDATE trips SET state = 'back' WHERE state = 'away'")
+        self._db.execute(
+            "UPDATE trips SET state = 'back', day = ? WHERE state = 'away'", (day.isoformat(),)
+        )
         self.earn(Source.TRIP, row[0], day)
         if row[1]:
             self._db.execute(
@@ -482,10 +572,35 @@ class Database:
         False, если такой уже есть, монет не хватает или питомец в походе.
         """
         with self._transaction():
-            if species == self.species() or self.coins() < price or self._away():
+            taken = species in (self.species(), self.companion()["species"])
+            if taken or self.coins() < price or self.away():
                 return False
             self.add_coins(-price)
             self._save_setting("species", species)
+        return True
+
+    def companion(self):
+        """Второй питомец: {species: id или None, hidden: кто скрыт, lead: кто сейчас за старшего}.
+
+        hidden и lead — "main" или "second", hidden бывает и None. Второй, появившись, остаётся
+        навсегда, его можно только скрыть: поэтому бесплатный выбор бывает один раз.
+        """
+        return {"species": None, "hidden": None, "lead": "main"} | self._setting("companion", {})
+
+    def save_companion(self, **changes):
+        self._save_setting("companion", self.companion() | changes)
+
+    def choose_companion(self, species, price):
+        """Первый выбор бесплатный, дальше — смена за price. False, если нельзя."""
+        with self._transaction():
+            now = self.companion()["species"]
+            if species in (self.species(), now) or self.away():
+                return False
+            if now is not None:
+                if self.coins() < price:
+                    return False
+                self.add_coins(-price)
+            self.save_companion(species=species)
         return True
 
     # --- боссы ------------------------------------------------------------
@@ -530,7 +645,7 @@ class Database:
         """id полученных достижений."""
         return {row[0] for row in self._db.execute("SELECT id FROM achievements")}
 
-    def add_achievements(self, items, day, news):
+    def add_achievements(self, items, day):
         """Записывает достижения вместе с монетами и сообщением о них."""
         with self._transaction():
             for item in items:
@@ -538,18 +653,21 @@ class Database:
                     "INSERT INTO achievements VALUES (?, ?)", (item.id, day.isoformat())
                 )
                 self.earn(Source.ACHIEVEMENT, item.coins, day)
-            self.save_news(self.news() + [news])
+            self.save_news(self.news() + [{"achievements": [item.id for item in items]}])
 
-    def give(self, item, news):
+    def give(self, item):
         """Дарит вещь и сразу надевает её."""
         with self._transaction():
             self._db.execute("UPDATE inventory SET equipped = 0 WHERE kind = ?", (item.kind.value,))
             self._add_item(item)
             self._db.execute("UPDATE inventory SET equipped = 1 WHERE item = ?", (item.id,))
-            self.save_news(self.news() + [news])
+            self.save_news(self.news() + [{"gift": item.id}])
 
     def news(self):
-        """Сообщения о наградах, которые лисёнок ещё не показал."""
+        """Награды, о которых питомец ещё не сказал: {"achievements": [id]} или {"gift": id}.
+
+        До версии 1.6.0 здесь лежали готовые сообщения на русском.
+        """
         return self._setting("news", [])
 
     def save_news(self, news):
@@ -582,7 +700,7 @@ class Database:
         with self._growth(balance, day):
             self._save_setting("breaks_total", self.breaks_total() + 1)
             self._db.execute("INSERT INTO breaks (day) VALUES (?)", (day.isoformat(),))
-            self.add_experience(skill, experience)
+            self.add_experience(skill, experience, day)
 
     def breaks_total(self):
         """Засчитанные перерывы за всё время: удаление истории счёт не сбрасывает.
@@ -645,7 +763,7 @@ class Database:
                 if self.income_numbers(day).get(source.value, 0) >= balance.custom_rewarded:
                     return bool(added)
             if added:
-                self.add_experience(quest.skill, quest.experience)
+                self.add_experience(quest.skill, quest.experience, day)
                 self.earn(source, coins, day)
         return bool(added)
 
@@ -665,6 +783,12 @@ class Database:
         })
 
     # --- настройки --------------------------------------------------------
+
+    def language(self):
+        return self._setting("language", BASE)
+
+    def save_language(self, language):
+        self._save_setting("language", language)
 
     def preferences(self):
         saved = self._setting("preferences", {})

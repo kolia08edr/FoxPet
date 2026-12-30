@@ -81,7 +81,7 @@ def test_new_rules_are_added_to_an_old_database_once(path):
     db = Database(path)
     db.save_rules(own)
     db.save_segment(segment())
-    db._db.executescript("DROP TABLE trips; DROP TABLE souvenirs; DROP TABLE income; DROP TABLE chests; DROP TABLE tasks")
+    db._db.executescript("DROP TABLE trips; DROP TABLE souvenirs; DROP TABLE income; DROP TABLE chests; DROP TABLE tasks; DROP TABLE growth")
     db._db.execute("PRAGMA user_version = 5")  # так выглядит база версий 1.1.0 и 1.2.0
     history = db._db.execute("SELECT * FROM activity").fetchall()
     db.close()

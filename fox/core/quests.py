@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from enum import Enum
 
 from fox.core.categories import Category
+from fox.core.i18n import tr, tx
 from fox.core.skills import Skill
 
 
@@ -14,11 +15,8 @@ class Repeat(str, Enum):
     ONCE = "once"
 
 
-REPEAT_NAMES = {
-    Repeat.DAY: "Каждый день",
-    Repeat.WEEK: "Каждую неделю",
-    Repeat.ONCE: "Один раз",
-}
+def repeat_name(repeat):
+    return tr(f"repeat.{repeat.value}")
 
 
 @dataclass(frozen=True)
@@ -33,6 +31,11 @@ class Quest:
     category: Category | None = None
     minutes: float = 0
     breaks: int = 0
+
+    @property
+    def name(self):
+        """Свой квест пользователь назвал сам, его не переводим."""
+        return self.title if self.manual else tx(self.title)
 
     @property
     def manual(self):

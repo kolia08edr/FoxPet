@@ -4,6 +4,8 @@ import random
 from dataclasses import dataclass
 from enum import Enum
 
+from fox.core.checks import check_range
+from fox.core.i18n import number, tr
 from fox.core.text import format_coins
 
 
@@ -21,26 +23,8 @@ class Source(str, Enum):
     ACHIEVEMENT = "achievement"
 
 
-SOURCE_NAMES = {
-    Source.USEFUL: "полезное время",
-    Source.CHEST: "сундук",
-    Source.TASK: "задание дня",
-    Source.QUEST: "квесты",
-    Source.CUSTOM: "свои квесты",
-    Source.FIND: "находки",
-    Source.FOCUS: "фокус",
-    Source.TRIP: "поход",
-    Source.LEVEL: "новый уровень",
-    Source.BOSS: "босс",
-    Source.ACHIEVEMENT: "достижения",
-}
-
-
-def _check_range(section, name, value):
-    if not isinstance(value, dict) or set(value) != {"from", "to"}:
-        raise ValueError(f"в разделе {section} {name} должно содержать from и to")
-    if value["from"] > value["to"]:
-        raise ValueError(f"в разделе {section} {name}: from не должно быть больше to")
+def source_name(source):
+    return tr(f"source.{source.value}")
 
 
 @dataclass(frozen=True)
@@ -52,7 +36,7 @@ class BonusRule:
 
     def __post_init__(self):
         if self.maximum < 1:
-            raise ValueError("в разделе bonus maximum должно быть не меньше 1")
+            raise ValueError(tr("error.at_least_one", section="bonus", name="maximum"))
 
     def factor(self, streak):
         return min(1 + self.per_day * streak, self.maximum)
@@ -64,7 +48,7 @@ class ChestRule:
     coins: dict  # {from, to} до множителя
 
     def __post_init__(self):
-        _check_range("chest", "coins", self.coins)
+        check_range("chest", "coins", self.coins)
 
     def roll(self, factor, rng=random):
         return round(rng.randint(round(self.coins["from"]), round(self.coins["to"])) * factor)
@@ -78,8 +62,8 @@ class FindRule:
     lie_seconds: float
 
     def __post_init__(self):
-        _check_range("finds", "coins", self.coins)
-        _check_range("finds", "pause_minutes", self.pause_minutes)
+        check_range("finds", "coins", self.coins)
+        check_range("finds", "pause_minutes", self.pause_minutes)
 
 
 @dataclass(frozen=True)
@@ -118,16 +102,16 @@ class Finds:
 
 def factor_text(factor):
     """«×1,5»"""
-    return f"×{factor:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    return f"×{number(factor)}"
 
 
 def income_text(income):
     """«Сегодня 43 монеты: сундук 22, полезное время 11, ...» — от большего к меньшему."""
     shown = {source: round(coins) for source, coins in income.items() if round(coins)}
     if not shown:
-        return "Сегодня монет ещё не было"
+        return tr("hero.coins_empty")
     rows = sorted(shown.items(), key=lambda item: -item[1])
     total = round(sum(income.values()))
-    return f"Сегодня {format_coins(total)}: " + ", ".join(
-        f"{SOURCE_NAMES[source]} {coins}" for source, coins in rows
-    )
+    return tr("hero.coins_today", coins=format_coins(total), rows=", ".join(
+        tr("hero.coins_row", name=source_name(source), n=coins) for source, coins in rows
+    ))

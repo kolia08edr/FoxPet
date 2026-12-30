@@ -275,7 +275,7 @@ def test_usual_reminder_returns_after_stop(world):
 
 
 def test_box_and_tray_show_the_same(world):
-    box, tray = FocusBox(world.focus), Tray(load_species()[0])
+    box, tray = FocusBox(world.focus, lambda: "Лисёнок"), Tray(load_species()[0])
     world.focus.changed.connect(lambda: tray.show_focus(world.focus))
     tray.focus_toggled.connect(world.focus.toggle)
     tray.show_focus(world.focus)

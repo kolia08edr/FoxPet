@@ -2,6 +2,8 @@
 
 from enum import Enum
 
+from fox.core.i18n import tr
+
 
 class Skill(str, Enum):
     INTELLECT = "intellect"
@@ -10,9 +12,5 @@ class Skill(str, Enum):
     HEALTH = "health"
 
 
-SKILL_NAMES = {
-    Skill.INTELLECT: "Интеллект",
-    Skill.CREATIVITY: "Творчество",
-    Skill.ORDER: "Порядок",
-    Skill.HEALTH: "Здоровье",
-}
+def skill_name(skill):
+    return tr(f"skill.{skill.value}")

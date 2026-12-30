@@ -174,11 +174,11 @@ def test_streak_is_rewarded_once_even_after_restart(world, monkeypatch):
 def test_coins_come_with_achievement(world):
     before = world.db.coins()
     items = BALANCE.achievements[:2]
-    world.db.add_achievements(items, SUMMER, "текст")
+    world.db.add_achievements(items, SUMMER)
     assert world.db.coins() == before + 30
     with pytest.raises(sqlite3.IntegrityError):
-        world.db.add_achievements(items, SUMMER, "ещё раз")
-    assert world.db.coins() == before + 30 and world.db.news() == ["текст"]
+        world.db.add_achievements(items, SUMMER)
+    assert world.db.coins() == before + 30 and world.db.news() == [{"achievements": [i.id for i in items]}]
 
 
 def test_removed_boss_still_counts(world):

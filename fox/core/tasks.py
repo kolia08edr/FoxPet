@@ -5,17 +5,15 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from fox.core.i18n import tr, tx
 from fox.core.text import format_duration
 from fox.paths import CONFIG_DIR
 
 TASKS_PATH = CONFIG_DIR / "tasks.toml"
 RECENT_DAYS = 7  # задания последних дней не повторяются
 MIN_TASKS = 2 * (RECENT_DAYS + 1)  # в день уходит до двух: само задание и то, что заменили
-TIMED = {"useful": "полезное время", "study": "учёба", "creative": "творчество", "order": "порядок"}
-COUNTED = {
-    "breaks": "перерывы", "focus": "фокус-сессии", "quests": "квесты", "chest": "сундук",
-    "finds": "монетки",
-}
+TIMED = {"useful", "study", "creative", "order"}
+COUNTED = {"breaks", "focus", "quests", "chest", "finds"}
 
 
 class TasksError(ValueError):
@@ -27,6 +25,10 @@ class Task:
     id: str
     title: str
     goals: tuple  # ((что, сколько), ...); время — в минутах
+
+    @property
+    def name(self):
+        return tx(self.title)
 
     def parts(self, facts):
         """[(что, сделано, нужно)]: секунды или штуки, сделано — не больше нужного."""
@@ -50,11 +52,11 @@ def progress_text(task, facts):
     parts = task.parts(facts)
     texts = []
     for name, ready, needed in parts:
-        amount = (
-            f"{format_duration(ready)} из {format_duration(needed)}" if name in TIMED
-            else f"{ready:g} из {needed:g}"
-        )
-        texts.append(f"{(TIMED | COUNTED)[name]} {amount}" if len(parts) > 1 else amount)
+        show = format_duration if name in TIMED else "{:g}".format
+        amount = tr("goal.progress", ready=show(ready), needed=show(needed))
+        if len(parts) > 1:
+            amount = tr("goal.named", name=tr(f"goal.{name}"), amount=amount)
+        texts.append(amount)
     return ", ".join(texts)
 
 
@@ -73,11 +75,11 @@ def load_tasks(path=TASKS_PATH):
         data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
         tasks = tuple(_task(item) for item in data["tasks"])
         if len({task.id for task in tasks}) < len(tasks):
-            raise ValueError("у двух заданий одинаковый id")
+            raise ValueError(tr("error.same_tasks"))
         if len(tasks) < MIN_TASKS:
-            raise ValueError(f"нужно хотя бы {MIN_TASKS} заданий, чтобы они не повторялись")
+            raise ValueError(tr("error.few_tasks", n=MIN_TASKS))
     except KeyError as error:
-        raise TasksError(f"не хватает раздела или поля {error}") from error
+        raise TasksError(tr("error.missing_field", name=error)) from error
     except (OSError, ValueError, TypeError, AttributeError) as error:
         raise TasksError(str(error)) from error
     return tasks
@@ -86,10 +88,10 @@ def load_tasks(path=TASKS_PATH):
 def _task(data):
     title, goals = str(data["title"]), data["goals"]
     if not isinstance(goals, dict) or not goals:
-        raise ValueError(f"у задания «{title}» нет goals")
+        raise ValueError(tr("error.no_goals", title=title))
     for name, amount in goals.items():
         if name not in TIMED | COUNTED:
-            raise ValueError(f"у задания «{title}» незнакомая цель {name}")
+            raise ValueError(tr("error.unknown_goal", title=title, name=name))
         if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount <= 0:
-            raise ValueError(f"у задания «{title}» {name} должно быть больше нуля")
+            raise ValueError(tr("error.goal_zero", title=title, name=name))
     return Task(str(data["id"]), title, tuple(goals.items()))

@@ -8,10 +8,13 @@ from fox.core.categories import Category
 from fox.core.achievements import Achievement, AchievementKind
 from fox.core.boredom import BoredomRule
 from fox.core.character import CharacterRule
+from fox.core.checks import check_number
 from fox.core.cursor import CursorRule
 from fox.core.focus import FocusRule
+from fox.core.i18n import tr
 from fox.core.income import BonusRule, ChestRule, FindRule, TaskRule
 from fox.core.items import Evolution, Item, ItemKind
+from fox.core.pair import PairRule
 from fox.core.quests import Quest, Repeat
 from fox.core.season import Season, parse_day
 from fox.core.skills import Skill
@@ -68,6 +71,7 @@ class Balance:
     cursor: CursorRule
     boredom: BoredomRule
     sleep: SleepRule
+    pair: PairRule
     trips: dict  # Length -> LengthRule
     trips_enabled: bool
     bonus: BonusRule
@@ -108,36 +112,37 @@ def load_balance(path=BALANCE_PATH):
         data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
         balance = Balance(
             gains={
-                Category(name): Gain(Skill(item["skill"]), _number(item["per_hour"]))
+                Category(name): Gain(Skill(item["skill"]), check_number(item["per_hour"]))
                 for name, item in data["experience"].items()
             },
-            breaks=BreakRule(**{k: _number(v) for k, v in data["breaks"].items()}),
-            focus=FocusRule(**{k: _number(v) for k, v in data["focus"].items()}),
+            breaks=BreakRule(**{k: check_number(v) for k, v in data["breaks"].items()}),
+            focus=FocusRule(**{k: check_number(v) for k, v in data["focus"].items()}),
             character=_section(CharacterRule, "character", data["character"]),
             cursor=_section(CursorRule, "cursor", data["cursor"]),
             boredom=_section(BoredomRule, "boredom", data["boredom"]),
             sleep=_section(SleepRule, "sleep", data["sleep"]),
+            pair=_pair(data.get("pair")),
             trips={
                 length: _section(LengthRule, f"trips.{length.value}", data["trips"][length.value])
                 for length in Length
             },
-            trips_enabled=bool(_number(data["trips"]["enabled"])),
+            trips_enabled=bool(check_number(data["trips"]["enabled"])),
             bonus=_section(BonusRule, "bonus", data["bonus"]),
             chest=_section(ChestRule, "chest", data["chest"]),
             finds=_section(FindRule, "finds", data["finds"]),
             task=_section(TaskRule, "daily_task", data["daily_task"]),
-            change_price=_number(data["species"]["change_price"]),
+            change_price=check_number(data["species"]["change_price"]),
             hero_levels=_curve(data["levels"]["hero"]),
             skill_levels=_curve(data["levels"]["skill"]),
             quests=tuple(_quest(item) for item in data["quests"]),
-            custom_experience={r: _number(data["custom_quests"][r.value]) for r in Repeat},
-            custom_rewarded=_number(data["custom_quests"]["rewarded_per_day"]),
-            custom_coins=_number(data["custom_quests"]["coins_per_day"]),
-            streak_minutes=_number(data["streak"]["useful_minutes"]),
-            sad_after_days=_number(data["streak"]["sad_after_days"]),
-            coins=CoinRule(**{k: _number(v) for k, v in data["coins"].items()}),
-            damage_per_hour=_number(data["bosses"]["damage_per_hour"]),
-            evolution=Evolution(**{k: _number(v) for k, v in data["evolution"].items()}),
+            custom_experience={r: check_number(data["custom_quests"][r.value]) for r in Repeat},
+            custom_rewarded=check_number(data["custom_quests"]["rewarded_per_day"]),
+            custom_coins=check_number(data["custom_quests"]["coins_per_day"]),
+            streak_minutes=check_number(data["streak"]["useful_minutes"]),
+            sad_after_days=check_number(data["streak"]["sad_after_days"]),
+            coins=CoinRule(**{k: check_number(v) for k, v in data["coins"].items()}),
+            damage_per_hour=check_number(data["bosses"]["damage_per_hour"]),
+            evolution=Evolution(**{k: check_number(v) for k, v in data["evolution"].items()}),
             items=tuple(_item(item) for item in data["items"]),
             achievements=tuple(_achievement(item) for item in data["achievements"]),
             holidays=Season(
@@ -145,26 +150,26 @@ def load_balance(path=BALANCE_PATH):
             ),
         )
         if balance.damage_per_hour <= 0:
-            raise ValueError("damage_per_hour должно быть больше нуля")
+            raise ValueError(tr("error.above_zero", section="bosses", name="damage_per_hour"))
         if balance.focus.minutes <= 0:
-            raise ValueError("в разделе focus minutes должно быть больше нуля")
+            raise ValueError(tr("error.above_zero", section="focus", name="minutes"))
         if len({item.id for item in balance.items}) < len(balance.items):
-            raise ValueError("у двух вещей одинаковый id")
+            raise ValueError(tr("error.same_items"))
         if len({item.id for item in balance.achievements}) < len(balance.achievements):
-            raise ValueError("у двух достижений одинаковый id")
+            raise ValueError(tr("error.same_achievements"))
         if len({quest.id for quest in balance.quests}) < len(balance.quests):
-            raise ValueError("у двух квестов одинаковый id")
+            raise ValueError(tr("error.same_quests"))
     except KeyError as error:
-        raise BalanceError(f"не хватает раздела или числа {error}") from error
+        raise BalanceError(tr("error.missing_number", name=error)) from error
     except (OSError, ValueError, TypeError, AttributeError) as error:
         raise BalanceError(str(error)) from error
     return balance
 
 
 def _curve(data):
-    curve = LevelCurve(_number(data["first"]), _number(data["step"]))
+    curve = LevelCurve(check_number(data["first"]), check_number(data["step"]))
     if curve.first <= 0:
-        raise ValueError("first в разделе levels должно быть больше нуля")
+        raise ValueError(tr("error.above_zero", section="levels", name="first"))
     return curve
 
 
@@ -174,13 +179,13 @@ def _quest(data):
         title=str(data["title"]),
         repeat=Repeat(data["repeat"]),
         skill=Skill(data["skill"]),
-        experience=_number(data["experience"]),
+        experience=check_number(data["experience"]),
         category=Category(data["category"]) if "category" in data else None,
-        minutes=_number(data.get("minutes", 0)),
-        breaks=int(_number(data.get("breaks", 0))),
+        minutes=check_number(data.get("minutes", 0)),
+        breaks=int(check_number(data.get("breaks", 0))),
     )
     if quest.repeat is Repeat.ONCE or not quest.target or (quest.minutes and quest.manual):
-        raise ValueError(f"у квеста «{quest.title}» нет цели или неверный repeat")
+        raise ValueError(tr("error.quest", title=quest.title))
     return quest
 
 
@@ -190,7 +195,7 @@ def _item(data):
         id=str(data["id"]),
         title=str(data["title"]),
         kind=ItemKind(data["kind"]),
-        price=0 if rare or gift else _number(data["price"]),
+        price=0 if rare or gift else check_number(data["price"]),
         rare=rare,
         gift=gift,
     )
@@ -199,31 +204,40 @@ def _item(data):
 def _achievement(data):
     goal = data["goal"]
     if isinstance(goal, bool) or not isinstance(goal, int) or goal < 1:
-        raise ValueError(f"goal достижения должно быть целым числом от 1, а не {goal!r}")
+        raise ValueError(tr("error.goal", value=repr(goal)))
     return Achievement(
         id=str(data["id"]),
         title=str(data["title"]),
         kind=AchievementKind(data["kind"]),
         goal=goal,
-        coins=_number(data["coins"]),
+        coins=check_number(data["coins"]),
     )
+
+
+def _pair(data):
+    """Раздела нет в файлах до версии 1.6.0: тогда работают обычные числа."""
+    if data is None:
+        return PairRule()
+    manners = {name: _numbers(value) for name, value in data.get("manners", {}).items()}
+    numbers = {name: value for name, value in data.items() if name != "manners"}
+    if unknown := set(numbers) - {field.name for field in fields(PairRule)}:
+        raise ValueError(tr("error.unknown_field", section="pair", name=min(unknown)))
+    return PairRule(**_numbers_of(numbers), **({"manners": manners} if manners else {}))
+
+
+def _numbers_of(data):
+    return {name: _numbers(value) for name, value in data.items()}
 
 
 def _section(rule, name, data):
     needed = {field.name for field in fields(rule)}
     if missing := sorted(needed - set(data)):  # например, вернули файл из прошлой версии
-        raise ValueError(f"в разделе {name} не хватает: {', '.join(missing)}")
+        raise ValueError(tr("error.missing_fields", section=name, names=", ".join(missing)))
     return rule(**{key: _numbers(value) for key, value in data.items()})
 
 
 def _numbers(value):
     """Число или набор чисел: { rare = 45, usual = 20, often = 8 }."""
     if isinstance(value, dict):
-        return {name: _number(item) for name, item in value.items()}
-    return _number(value)
-
-
-def _number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        raise ValueError(f"нужно число не меньше нуля, а не {value!r}")
-    return value
+        return {name: check_number(item) for name, item in value.items()}
+    return check_number(value)

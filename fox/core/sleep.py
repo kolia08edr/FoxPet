@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, fields
 
+from fox.core.checks import check_range
+
 
 @dataclass(frozen=True)
 class SleepRule:
@@ -15,10 +17,7 @@ class SleepRule:
     def __post_init__(self):
         for field in fields(self):
             value = getattr(self, field.name)
-            if not isinstance(value, dict) or set(value) != {"from", "to"}:
-                raise ValueError(f"в разделе sleep {field.name} должно содержать from и to")
-            if value["from"] > value["to"]:
-                raise ValueError(f"в разделе sleep {field.name}: from не должно быть больше to")
+            check_range("sleep", field.name, value)
 
 
 USUAL = SleepRule(

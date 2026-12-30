@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 
-from fox.core.text import format_coins, format_days, format_duration, plural
+from fox.core.i18n import tr
+from fox.core.text import format_coins, format_days, format_duration
 
 
 @dataclass(frozen=True)
@@ -13,7 +14,7 @@ class Preferences:
     summary_time: str = "21:00"
     sounds: bool = True
     remarks: bool = True
-    remark_frequency: str = "usual"  # ключ из FREQUENCY_NAMES
+    remark_frequency: str = "usual"  # из FREQUENCIES
 
 
 class BreakReminder:
@@ -48,20 +49,23 @@ def summary_due(now, preferences, last_shown):
 
 
 def break_text(worked_minutes):
-    return f"Ты за ПК уже {format_duration(worked_minutes * 60)}. Давай отдохнём минут пять?"
+    return tr("message.break", time=format_duration(worked_minutes * 60))
 
 
 def focus_text(coins):
-    bonus = f" Бонус: {format_coins(round(coins))}." if round(coins) else ""
-    return f"Сессия закончена!{bonus}\nДавай отдохнём минут пять?"
+    first = tr("focus.finished")
+    if round(coins):
+        first += " " + tr("focus.bonus", coins=format_coins(round(coins)))
+    return f"{first}\n{tr('focus.rest')}"
 
 
 def summary_text(total_seconds, useful_seconds, quests_done, streak_days):
     lines = [
-        "Итог дня",
-        f"За ПК: {format_duration(total_seconds)}, из них с пользой: {format_duration(useful_seconds)}",
-        f"Выполнено: {plural(quests_done, 'квест', 'квеста', 'квестов')}",
+        tr("message.summary"),
+        tr("message.summary_time", total=format_duration(total_seconds),
+           useful=format_duration(useful_seconds)),
+        tr("message.summary_quests", quests=tr("format.quests", n=quests_done)),
     ]
     if streak_days:
-        lines.append(f"Серия: {format_days(streak_days)}")
+        lines.append(tr("quests.streak", days=format_days(streak_days)))
     return "\n".join(lines)

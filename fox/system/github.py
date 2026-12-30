@@ -9,6 +9,7 @@ from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from fox.core.i18n import tr
 from fox.core.update import UpdateError, check_url, http_error
 
 OWNER, REPOSITORY = "kolia08edr", "FoxPet"
@@ -37,7 +38,7 @@ class GitHubReleases:
             try:
                 return json.loads(self._read(answer, MAX_ANSWER))
             except ValueError as error:
-                raise UpdateError("GitHub прислал непонятный ответ. Попробуйте позже.") from error
+                raise UpdateError(tr("update.bad_answer")) from error
 
     def chunks(self, url):
         """Содержимое файла по частям."""
@@ -59,14 +60,14 @@ class GitHubReleases:
             raise UpdateError(http_error(error.code, names, body)) from error
         except URLError as error:
             if isinstance(error.reason, ssl.SSLError):
-                raise UpdateError("Не удалось установить защищённое соединение с GitHub.") from error
-            raise UpdateError("Нет связи с GitHub. Проверьте интернет.") from error
+                raise UpdateError(tr("update.ssl")) from error
+            raise UpdateError(tr("update.offline")) from error
         except (OSError, HTTPException) as error:
-            raise UpdateError("Нет связи с GitHub. Проверьте интернет.") from error
+            raise UpdateError(tr("update.offline")) from error
 
     @staticmethod
     def _read(answer, size):
         try:
             return answer.read(size)
         except (OSError, HTTPException) as error:
-            raise UpdateError("Загрузка оборвалась. Проверьте интернет и попробуйте снова.") from error
+            raise UpdateError(tr("update.broken_off")) from error
